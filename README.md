@@ -1,0 +1,57 @@
+# Pananchita TikTok Agent
+
+ระบบทำคลิป TikTok อัตโนมัติวันละ 3 คลิป (สินค้าเดียวกัน, 3 ช่อง, ไม่มีช็อตซ้ำ) แล้วส่งเข้า Buffer
+เป็นโพสต์แบบ **notification** — ถึงเวลามือถือจะเด้งแจ้งเตือน → กดเข้า TikTok → ติดตะกร้า → โพสต์เอง
+
+## ลำดับงานในแต่ละรอบ (07:00 ทุกวัน บน Railway)
+
+| ขั้น | บทบาท | ทำอะไร |
+|---|---|---|
+| 1 | Video Editor | อ่านโฟลเดอร์ Dropbox (`<root>/<สินค้า>/*.mov`) ตัดคลิปใหม่เป็นช็อตย่อย 1.5–5 วิ ตามจุดเปลี่ยนภาพ แล้วจดลงสมุดบัญชี (SQLite บน volume) |
+| 2 | Video Editor | เลือกสินค้าที่ไม่ได้ใช้นานที่สุดและมีฟุตเทจพอ ≥ 90 วิ → จองช็อตที่ยังไม่เคยใช้ แบ่งให้ 3 คลิป คลิปละ 30 วิ ใช้เสียงต้นฉบับ |
+| 3 | Content Editor (Claude) | ดูภาพจาก 3 คลิป → คิด hook / ข้อความบนคลิป / CTA / แคปชั่น คนละมุมขาย |
+| 4 | Video Editor | ใส่ข้อความไทย (ฟอนต์ Kanit) ลงคลิป |
+| 5 | Publisher | อัปโหลดเข้า Buffer → ช่อง 1/2/3 แบบ notification ห่างกัน 5 นาที |
+
+ช็อตที่ใช้ไปแล้วจะถูกทำเครื่องหมาย `used` และไม่ถูกเลือกอีก (ถ้าโพสต์ไม่สำเร็จ ช็อตจะถูกคืนกลับ)
+ถ้าฟุตเทจใกล้หมด/หมด ระบบจะสร้าง **Idea ใน Buffer** เตือนให้เติมคลิป
+
+## การตั้งค่า (Railway → service → Variables)
+
+| ตัวแปร | ตัวอย่าง | หมายเหตุ |
+|---|---|---|
+| `DROPBOX_APP_KEY` / `DROPBOX_APP_SECRET` / `DROPBOX_REFRESH_TOKEN` | | ดูวิธีขอด้านล่าง (ลับ) |
+| `DROPBOX_ROOT` | `/Pananchita666/Clip 7-12-26` | เปลี่ยนเมื่อมีโฟลเดอร์ใหม่ ใส่หลายอันคั่นด้วย `;` ได้ |
+| `DROPBOX_OUTPUT_PATH` | `/Pananchita666/_tiktok-agent` | (ไม่บังคับ) เก็บคลิปที่ทำเสร็จ + captions.txt ไว้ดู |
+| `ANTHROPIC_API_KEY` | | จาก console.anthropic.com (ลับ) |
+| `CLAUDE_MODEL` | `claude-sonnet-5-5` | |
+| `BUFFER_API_KEY` | | คีย์ของบัญชี Buffer ที่มี TikTok 3 ช่อง (ลับ) |
+| `BUFFER_ORG_ID` | `6b1d67d2001f8c5ec54806a5` | |
+| `BUFFER_CHANNEL_IDS` | `6b1d6a4c...,6b1d691f...,6b1d6867...` | ลำดับ = คลิป 1,2,3 |
+| `BUFFER_SCHEDULING_TYPE` | `notification` | `automatic` = โพสต์เองเลย (ติดตะกร้าไม่ได้) |
+| `CLIP_SECONDS` | `30` | |
+| `DRY_RUN` | `1` | ทำคลิปแต่ไม่ส่ง Buffer (ใช้ทดสอบ) |
+| `FORCE` | `1` | ให้รันซ้ำในวันเดียวกันได้ (ทดสอบ) |
+
+ข้อมูลสินค้า (จุดเด่น วิธีใช้ โปร) ใส่ใน `products.json` — Content Editor จะใช้เฉพาะข้อมูลนี้ ไม่แต่งเพิ่ม
+
+## ขอ Dropbox refresh token (ทำครั้งเดียว)
+
+1. https://www.dropbox.com/developers/apps → **Create app** → Scoped access → **Full Dropbox** → ตั้งชื่อ
+2. แท็บ **Permissions** ติ๊ก `files.metadata.read`, `files.content.read`, `files.content.write` → **Submit**
+3. แท็บ **Settings** จด App key / App secret
+4. เปิดในเบราว์เซอร์ (แทน APP_KEY):
+   `https://www.dropbox.com/oauth2/authorize?client_id=APP_KEY&response_type=code&token_access_type=offline`
+   กด Allow แล้วคัดลอก code
+5. ใน Terminal:
+   ```
+   curl https://api.dropboxapi.com/oauth2/token -d code=CODE -d grant_type=authorization_code -u APP_KEY:APP_SECRET
+   ```
+   เอาค่า `refresh_token` ไปใส่ `DROPBOX_REFRESH_TOKEN`
+
+## Railway
+
+- Deploy จาก repo นี้ (มี Dockerfile)
+- Volume mount ที่ `/data` (เก็บสมุดบัญชีช็อต — ห้ามลบ ไม่งั้นระบบจะลืมว่าใช้ช็อตไหนไปแล้ว)
+- Cron schedule: `0 0 * * *` (= 07:00 เวลาไทย)
+- ดูฟุตเทจคงเหลือ: `python -m agent.run --status`
