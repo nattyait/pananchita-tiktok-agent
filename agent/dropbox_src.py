@@ -1,21 +1,43 @@
 """Read footage from Dropbox and (optionally) write results back."""
+import logging
 from pathlib import Path, PurePosixPath
 
 import dropbox
+import dropbox.common
+import dropbox.exceptions
 from dropbox.files import FileMetadata, WriteMode
 
 from . import config
+
+log = logging.getLogger("dropbox_src")
 
 
 def client():
     if not (config.DROPBOX_APP_KEY and config.DROPBOX_APP_SECRET and config.DROPBOX_REFRESH_TOKEN):
         raise SystemExit("Set DROPBOX_APP_KEY, DROPBOX_APP_SECRET and DROPBOX_REFRESH_TOKEN")
-    return dropbox.Dropbox(
+    dbx = dropbox.Dropbox(
         app_key=config.DROPBOX_APP_KEY,
         app_secret=config.DROPBOX_APP_SECRET,
         oauth2_refresh_token=config.DROPBOX_REFRESH_TOKEN,
         timeout=600,
     )
+    acct = dbx.users_get_current_account()
+    log.info("Dropbox account: %s", acct.email)
+    # Dropbox Business "team space": folders like /Pananchita666 live in the team
+    # root, not in the member's home folder, so point the API at the team root.
+    root_ns = getattr(acct.root_info, "root_namespace_id", None)
+    if root_ns and root_ns != acct.root_info.home_namespace_id:
+        log.info("team space detected, using team root namespace")
+        dbx = dbx.with_path_root(dropbox.common.PathRoot.root(root_ns))
+    return dbx
+
+
+def _explain_not_found(dbx, root):
+    try:
+        top = [e.name for e in dbx.files_list_folder("").entries]
+    except Exception as e:  # pragma: no cover
+        top = [f"(list failed: {e})"]
+    raise SystemExit(f"Dropbox folder not found: {root!r}. This account sees top-level: {top}")
 
 
 def scan(dbx):
@@ -30,7 +52,12 @@ def scan(dbx):
     """
     videos, knowledge = [], {}
     for root in config.DROPBOX_ROOTS:
-        res = dbx.files_list_folder(root, recursive=True)
+        try:
+            res = dbx.files_list_folder(root, recursive=True)
+        except dropbox.exceptions.ApiError as err:
+            if "not_found" in str(err.error):
+                _explain_not_found(dbx, root)
+            raise
         while True:
             for e in res.entries:
                 if not isinstance(e, FileMetadata) or e.name.startswith("."):
