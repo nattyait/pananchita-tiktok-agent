@@ -18,7 +18,9 @@ SYSTEM = """คุณคือ Content Editor ของแบรนด์ {brand
 - แต่ละคลิปต้องใช้ "มุมขาย" ต่างกันชัดเจน (เช่น ปัญหาที่เจอ / ผลลัพธ์ / วิธีใช้ / รีวิวเนื้อสัมผัส / เทียบก่อน-หลัง / ความคุ้ม) ห้ามแคปชั่นหรือ hook ซ้ำหรือคล้ายกัน
 - ข้อความบนคลิปต้องสอดคล้องกับภาพในช่วงเวลานั้นจริง
 - ห้ามอ้างสรรพคุณทางการแพทย์ หรือคำเกินจริงที่ผิดหลัก อย. (เช่น รักษา หายขาด 100% ขาวทันที ปลอดภัยที่สุด) ห้ามแต่งราคา/โปรที่ไม่ได้ให้มา
-- ใช้ข้อมูลสินค้าที่ให้มาเท่านั้น ถ้าไม่แน่ใจให้พูดกลางๆ
+- สรรพคุณ ส่วนผสม ราคา โปร ใช้ได้เฉพาะที่อยู่ใน "ข้อมูลสินค้า" ที่แนบมาเท่านั้น ถ้าไม่มีให้พูดกลางๆ จากสิ่งที่เห็นในคลิป
+- ถ้ามี "ข้อมูลแบรนด์" (โทนเสียง คำต้องห้าม ตัวอย่างแคปชั่น) ให้เขียนตามนั้นเป็นหลัก
+- รูปในข้อมูลสินค้าใช้เพื่อรู้จักหน้าตาแพ็กเกจ/ฉลาก/รีวิว ไม่ต้องบรรยายรูป
 - hook: ประโยคเปิดดึงความสนใจ 3 วินาทีแรก ไม่เกิน 2 บรรทัด บรรทัดละไม่เกิน 16 ตัวอักษร แบ่งบรรทัดด้วย |
 - points: 2-3 ข้อความสั้น (บรรทัดละไม่เกิน 18 ตัวอักษร แบ่งด้วย |) พร้อม start/end เป็นวินาที อยู่ระหว่าง 3.5 ถึง {cta_start} วินาที ไม่ทับกัน แต่ละอันยาว 3-6 วินาที
 - cta: ชวนกดตะกร้า สั้นๆ 1 บรรทัด
@@ -39,16 +41,22 @@ def _b64(path):
     return base64.standard_b64encode(path.read_bytes()).decode()
 
 
-def write_content(product: str, clips: list[dict], duration: float) -> list[dict]:
-    """clips: [{"frames": [(t, Path), ...]}]. Returns one plan per clip."""
+def write_content(product: str, clips: list[dict], duration: float, knowledge: list[dict] | None = None) -> list[dict]:
+    """clips: [{"frames": [(t, Path), ...]}]. Returns one plan per clip.
+
+    knowledge: content blocks from knowledge.blocks() (brand + product files in Dropbox).
+    """
     if not config.ANTHROPIC_API_KEY:
         raise SystemExit("Set ANTHROPIC_API_KEY")
     info = _load_products().get(product, {})
     cta_start = round(duration - 4, 1)
-    content = [{"type": "text", "text":
-                f"สินค้า: {info.get('name', product)} (โฟลเดอร์: {product})\n"
-                f"ข้อมูลสินค้า: {info.get('notes', '(ไม่มีข้อมูลเพิ่ม ดูจากภาพ)')}\n"
-                f"แต่ละคลิปยาว {duration:.0f} วินาที ใช้เสียงต้นฉบับ"}]
+    content = list(knowledge or [])
+    extra = f"\nข้อมูลเพิ่ม: {info['notes']}" if info.get("notes") else ""
+    if not knowledge and not extra:
+        extra = "\n(ไม่มีข้อมูลสินค้าแนบมา ให้ดูจากภาพในคลิป)"
+    content.append({"type": "text", "text":
+                    f"===== คลิปที่ต้องเขียนวันนี้ =====\nสินค้า: {info.get('name', product)} (โฟลเดอร์: {product}){extra}\n"
+                    f"แต่ละคลิปยาว {duration:.0f} วินาที ใช้เสียงต้นฉบับ"})
     for i, c in enumerate(clips, 1):
         content.append({"type": "text", "text": f"--- คลิป {i} ---"})
         for t, f in c["frames"]:

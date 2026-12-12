@@ -11,24 +11,17 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import buffer_pub, config, content_editor, dropbox_src, planner, render
+from . import buffer_pub, config, content_editor, dropbox_src, knowledge, planner, render, report
 from .db import connect, now_iso
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 log = logging.getLogger("run")
 
 
-def status(con):
-    free = planner.free_seconds_by_product(con)
-    need = config.CLIP_SECONDS * config.CLIPS_PER_RUN
-    for p, secs in sorted(free.items()):
-        print(f"{p:20s} {secs:7.1f}s free  ≈ {int(secs // need)} more day(s)")
-
-
 def main():
     con = connect()
     if "--status" in sys.argv:
-        status(con)
+        print(report.status_txt(con))
         return 0
 
     tz = ZoneInfo(config.TIMEZONE)
@@ -40,7 +33,7 @@ def main():
         raise SystemExit(f"BUFFER_CHANNEL_IDS needs {config.CLIPS_PER_RUN} channel ids")
 
     dbx = dropbox_src.client()
-    planner.sync_index(con, dbx)
+    kfiles = planner.sync_index(con, dbx)
 
     product, free = planner.pick_product(con)
     if not product:
@@ -49,6 +42,7 @@ def main():
         log.warning(msg)
         con.execute("INSERT INTO runs(run_date, started_at, status, note) VALUES (?,?,?,?)", (today, now_iso(), "exhausted", msg))
         con.commit()
+        report.publish(con, dbx)
         if not config.DRY_RUN:
             buffer_pub.create_idea("⚠️ ฟุตเทจหมด – เติมคลิปใน Dropbox", msg)
         return 1
@@ -85,7 +79,9 @@ def main():
 
         # ---- Content Editor
         duration = min(c["duration"] for c in clips)
-        plans = content_editor.write_content(product, clips, duration)
+        kb = (knowledge.blocks(dbx, kfiles.get(config.BRAND_KEY, []), "ข้อมูลแบรนด์ (ใช้กับทุกสินค้า)")
+              + knowledge.blocks(dbx, kfiles.get(product, []), f"ข้อมูลสินค้า: {product}"))
+        plans = content_editor.write_content(product, clips, duration, kb)
 
         # ---- Video Editor: put the text on
         for ci, (clip, plan) in enumerate(zip(clips, plans), 1):
@@ -138,6 +134,7 @@ def main():
             buffer_pub.create_idea("⚠️ ฟุตเทจใกล้หมด",
                                    "สินค้าที่ทำคลิปไม่ได้แล้ว: " + ", ".join(low) +
                                    "\nสินค้าที่ยังทำได้: " + (", ".join(left) or "ไม่มี — เติมคลิปด่วน"))
+        report.publish(con, dbx)
         if state == "done":
             shutil.rmtree(work, ignore_errors=True)
         return 0 if ok else 1
@@ -147,6 +144,7 @@ def main():
             planner.release(con, run_id, ci)
         con.execute("UPDATE runs SET status='failed', note=? WHERE id=?", (str(e)[:500], run_id))
         con.commit()
+        report.publish(con, dbx)
         return 1
 
 

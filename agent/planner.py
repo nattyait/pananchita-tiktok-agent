@@ -1,4 +1,5 @@
 """Index new footage, pick today's product and share unused segments across clips."""
+import hashlib
 import logging
 import random
 
@@ -10,8 +11,13 @@ log = logging.getLogger("planner")
 
 def sync_index(con, dbx):
     """Add new/changed videos from Dropbox to the ledger (downloads each new file once)."""
+    videos, knowledge = dropbox_src.scan(dbx)
+    for product in {v[1] for v in videos}:
+        con.execute("INSERT OR IGNORE INTO products(name, first_seen) VALUES (?,?)", (product, now_iso()))
+    con.commit()
+
     seen = set()
-    for path, product, chash in dropbox_src.list_videos(dbx):
+    for path, product, chash in videos:
         seen.add(path)
         row = con.execute("SELECT id, content_hash FROM sources WHERE path=?", (path,)).fetchone()
         if row and row["content_hash"] == chash:
@@ -20,7 +26,7 @@ def sync_index(con, dbx):
         if row:  # file was replaced: forget its unused segments, keep the used history
             con.execute("DELETE FROM segments WHERE source_id=? AND status='free'", (row["id"],))
         log.info("indexing %s", path)
-        local = config.WORK_DIR / "index" / f"src{abs(hash(path))}{path[path.rfind('.'):]}"
+        local = config.WORK_DIR / "index" / f"src_{hashlib.md5(path.encode()).hexdigest()}{path[path.rfind('.'):]}"
         try:
             dropbox_src.download(dbx, path, local)
             info = footage.probe(local)
@@ -42,6 +48,7 @@ def sync_index(con, dbx):
         if row["path"] not in seen:
             con.execute("UPDATE sources SET missing=1 WHERE id=?", (row["id"],))
     con.commit()
+    return knowledge
 
 
 def free_seconds_by_product(con):

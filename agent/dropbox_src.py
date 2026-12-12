@@ -18,27 +18,51 @@ def client():
     )
 
 
-def list_videos(dbx):
-    """Yield (path_display, product, content_hash) for every video under the roots.
+def scan(dbx):
+    """Walk the root folder(s).
 
+    Returns (videos, knowledge):
+      videos    = [(path_display, product, content_hash)]
+      knowledge = {product | BRAND_KEY: [(path_display, content_hash)]}
     The product is the first folder under the root: <root>/<product>/.../clip.mov
-    Files directly in the root get the product "_misc".
+    Ignored: files lying directly in the root, and anything inside a folder whose
+    name starts with "_" or "." (except the brand knowledge folder).
     """
+    videos, knowledge = [], {}
     for root in config.DROPBOX_ROOTS:
-        root_p = PurePosixPath(root)
         res = dbx.files_list_folder(root, recursive=True)
         while True:
             for e in res.entries:
-                if not isinstance(e, FileMetadata):
+                if not isinstance(e, FileMetadata) or e.name.startswith("."):
                     continue
-                if not e.name.lower().endswith(config.VIDEO_EXTS):
+                rel = PurePosixPath(e.path_display[len(root):].lstrip("/"))
+                if len(rel.parts) < 2:
                     continue
-                rel = PurePosixPath(e.path_display).relative_to(root_p) if e.path_display.lower().startswith(root.lower()) else PurePosixPath(e.name)
-                product = rel.parts[0] if len(rel.parts) > 1 else "_misc"
-                yield e.path_display, product, e.content_hash
+                if rel.parts[0] == config.BRAND_DIR_NAME:
+                    knowledge.setdefault(config.BRAND_KEY, []).append((e.path_display, e.content_hash))
+                    continue
+                if any(part[:1] in "_." for part in rel.parts):
+                    continue
+                product = rel.parts[0]
+                if len(rel.parts) >= 3 and rel.parts[1] == config.INFO_DIR_NAME:
+                    knowledge.setdefault(product, []).append((e.path_display, e.content_hash))
+                elif len(rel.parts) == 2 and e.name in config.PRODUCT_INFO_NAMES:
+                    knowledge.setdefault(product, []).append((e.path_display, e.content_hash))
+                elif e.name.lower().endswith(config.VIDEO_EXTS):
+                    videos.append((e.path_display, product, e.content_hash))
             if not res.has_more:
                 break
             res = dbx.files_list_folder_continue(res.cursor)
+    return videos, knowledge
+
+
+def read_text(dbx, path) -> str:
+    _, resp = dbx.files_download(path)
+    return resp.content.decode("utf-8", errors="replace").strip()
+
+
+def upload_text(dbx, text: str, dropbox_path: str):
+    dbx.files_upload(text.encode("utf-8"), dropbox_path, mode=WriteMode.overwrite, mute=True)
 
 
 def download(dbx, path, dest: Path):

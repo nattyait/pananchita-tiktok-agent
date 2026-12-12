@@ -19,11 +19,26 @@ WORK_DIR = DATA_DIR / "work"
 DROPBOX_APP_KEY = env("DROPBOX_APP_KEY")
 DROPBOX_APP_SECRET = env("DROPBOX_APP_SECRET")
 DROPBOX_REFRESH_TOKEN = env("DROPBOX_REFRESH_TOKEN")
-# Folder in the Dropbox account; each sub-folder = one product.
-# Several roots can be given, separated by ";" (old and new folders).
-DROPBOX_ROOTS = [p.strip() for p in env("DROPBOX_ROOT", "/Pananchita666/Clip 7-12-26").split(";") if p.strip()]
-# Optional: where to drop the finished clips + captions for review.
-DROPBOX_OUTPUT_PATH = env("DROPBOX_OUTPUT_PATH", "")
+# Folder in the Dropbox account; each sub-folder = one product. New clips and
+# new product folders are picked up automatically on every run.
+# Folders whose name starts with "_" or "." are ignored (used for the agent's own files).
+DROPBOX_ROOT = env("DROPBOX_ROOT", "/Pananchita666/Tiktok-agent-clip").rstrip("/")
+DROPBOX_ROOTS = [DROPBOX_ROOT]
+# Finished clips + captions for review (inside the root is fine because of the "_").
+DROPBOX_OUTPUT_PATH = env("DROPBOX_OUTPUT_PATH", DROPBOX_ROOT + "/_ผลงาน")
+# Readable ledger files written back to Dropbox after every run.
+DROPBOX_LOG_PATH = env("DROPBOX_LOG_PATH", DROPBOX_ROOT)
+# Knowledge for the Content Editor (any txt / md / pdf / docx / image):
+#   <root>/<สินค้า>/ข้อมูลสินค้า/...      about one product
+#   <root>/<สินค้า>/ข้อมูลสินค้า.txt      (single-file shortcut)
+#   <root>/_ข้อมูลแบรนด์/...              brand voice, banned words, caption examples (all products)
+# Videos inside these folders are never used as footage.
+INFO_DIR_NAME = env("INFO_DIR_NAME", "ข้อมูลสินค้า")
+BRAND_DIR_NAME = env("BRAND_DIR_NAME", "_ข้อมูลแบรนด์")
+PRODUCT_INFO_NAMES = ("ข้อมูลสินค้า.txt", "info.txt")
+BRAND_KEY = "__brand__"
+MAX_KNOWLEDGE_IMAGES = int(env("MAX_KNOWLEDGE_IMAGES", "12"))
+MAX_KNOWLEDGE_TEXT_CHARS = int(env("MAX_KNOWLEDGE_TEXT_CHARS", "60000"))
 
 # --- clip settings ---------------------------------------------------------
 CLIP_SECONDS = float(env("CLIP_SECONDS", "30"))
@@ -46,6 +61,8 @@ BUFFER_API_KEY = env("BUFFER_API_KEY")
 BUFFER_ORG_ID = env("BUFFER_ORG_ID")
 # One channel per clip, in order. Clip 1 -> first id, etc.
 BUFFER_CHANNEL_IDS = [c.strip() for c in env("BUFFER_CHANNEL_IDS", "").split(",") if c.strip()]
+# Names shown in the Dropbox log, same order as BUFFER_CHANNEL_IDS.
+BUFFER_CHANNEL_NAMES = [c.strip() for c in env("BUFFER_CHANNEL_NAMES", "coachkae6666,patchaya963,coachkaepanan").split(",")]
 # notification = phone reminder, you add the basket and post by hand.
 BUFFER_SCHEDULING_TYPE = env("BUFFER_SCHEDULING_TYPE", "notification")
 # Minutes after the run for the first reminder, and gap between channels.

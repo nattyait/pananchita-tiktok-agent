@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS runs (
     status TEXT,                         -- running | done | partial | exhausted | failed
     note TEXT
 );
+CREATE TABLE IF NOT EXISTS products (
+    name TEXT PRIMARY KEY,               -- folder name in Dropbox
+    notes TEXT,                          -- from <product>/ข้อมูลสินค้า.txt
+    info_hash TEXT,
+    first_seen TEXT
+);
 CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY,
     run_id INTEGER,
