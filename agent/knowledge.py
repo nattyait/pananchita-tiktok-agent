@@ -41,6 +41,29 @@ def _image_jpeg(raw: Path) -> bytes:
     return out.getvalue()
 
 
+def _big_pdf_blocks(raw: Path, name: str, max_pages: int = 12) -> list[dict]:
+    """A PDF too big for the API (brochures full of photos): send its text, and the
+    pages as small JPEGs when the text is thin (designed brochures are mostly images)."""
+    import pymupdf as fitz
+    from PIL import Image
+    doc = fitz.open(str(raw))
+    text = "\n".join(page.get_text().strip() for page in doc).strip()
+    blocks = [{"type": "text", "text": f"[ไฟล์: {name} ({doc.page_count} หน้า)]" + (f"\n{text[:30000]}" if text else "")}]
+    if len(text) < 300 * max(1, min(doc.page_count, max_pages)):
+        for i, page in enumerate(doc):
+            if i >= max_pages:
+                break
+            zoom = 1400 / max(page.rect.width, page.rect.height)
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+            im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=80)
+            blocks.append({"type": "text", "text": f"[{name} หน้า {i + 1}]"})
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                       "data": base64.standard_b64encode(buf.getvalue()).decode()}})
+    return blocks
+
+
 def _docx_text(raw: Path) -> str:
     import docx
     d = docx.Document(str(raw))
@@ -71,7 +94,8 @@ def blocks(dbx, files, title: str) -> list[dict]:
             elif ext == ".pdf":
                 raw = _cached(dbx, path, chash)
                 if raw.stat().st_size > MAX_PDF_BYTES:
-                    log.warning("skip %s: PDF larger than 20 MB", name)
+                    log.info("%s is larger than 20 MB: sending its text / page images instead", name)
+                    out += _big_pdf_blocks(raw, name)
                     continue
                 out.append({"type": "text", "text": f"[ไฟล์: {name}]"})
                 out.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
