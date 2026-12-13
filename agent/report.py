@@ -50,7 +50,7 @@ def usage_csv(con) -> str:
 
 def status_txt(con) -> str:
     now = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%Y-%m-%d %H:%M")
-    out = [f"ฟุตเทจคงเหลือ  (อัปเดต {now})",
+    out = [f"ฟุตเทจคงเหลือ  (อัปเดต {now} โดย {config.AGENT_NAME})",
            f"1 วันใช้คลิปพูด {config.CLIPS_PER_RUN} คลิปของสินค้าเดียวกัน (คลิปละ 1 ช่อง) + ฟุตเทจ/รูปแทรก", ""]
     last = {r["product"]: r["d"] for r in con.execute(
         "SELECT product, MAX(run_date) d FROM runs WHERE status IN ('done','partial') GROUP BY product")}
@@ -163,7 +163,7 @@ def weekly_plan(con, post_date: str):
               "", "ลำดับที่คาดว่าจะลง:"]
     lines += [f"  {th(d)}: {', '.join(ps)}" for d, ps in schedule]
     lines += ["", f"นับเฉพาะคลิปพูดที่ใช้ได้ (พูดอย่างน้อย {config.MIN_MAIN_SPEECH:.0f} วิ ไม่พูดถึงโปรที่หมดแล้ว)",
-              "เพิ่มคลิปในโฟลเดอร์สินค้าเดิมได้เลย ระบบจะใช้ในรอบ 19:00 ถัดไป"]
+              "เพิ่มคลิปในโฟลเดอร์สินค้าเดิมได้เลย น้องจะใช้ในรอบ 19:00 ถัดไป", "", f"— {config.AGENT_NAME}"]
     title = (f"📋 สรุปคลิปรายสัปดาห์: ต้องถ่ายเพิ่ม {total_short} คลิป" if total_short
              else "📋 สรุปคลิปรายสัปดาห์: คลิปพอแล้ว")
     return title, "\n".join(lines)

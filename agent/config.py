@@ -148,3 +148,5 @@ VIDEO_EXTS = (".mov", ".mp4", ".m4v")
 WEEKLY_REPORT_WEEKDAY = int(env("WEEKLY_REPORT_WEEKDAY", "4"))
 WEEKLY_REPORT_NOW = env("WEEKLY_REPORT_NOW", "0") == "1"   # 1 = send it on the next run whatever the day
 
+# How the agent signs its notes in Buffer and the Dropbox reports
+AGENT_NAME = env("AGENT_NAME", "น้องปัน – Content Creator")
