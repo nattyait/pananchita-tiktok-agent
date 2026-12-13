@@ -135,10 +135,11 @@ def photo_piece(img_path: Path, dur: float, out: Path):
 # ------------------------------------------------- small boxes (PiP, tiles) --
 
 def box_video(src: Path, start: float, dur: float, w: int, h: int, out: Path):
-    """A short piece of footage filling a w x h box (centre crop), no sound."""
+    """A short piece of footage filling a w x h box without cutting faces, no sound."""
+    from .smartcrop import video_filter
+    fit = video_filter(src, w, h, at=max(0, start) + min(0.5, dur / 2))
     ff(["-ss", f"{max(0, start):.3f}", "-t", f"{dur:.3f}", "-i", str(src),
-        "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={FPS},setsar=1,format=yuv420p",
-        "-an", *ENC, str(out)])
+        "-vf", f"{fit},fps={FPS},setsar=1,format=yuv420p", "-an", *ENC, str(out)])
 
 
 def box_photo(img_path: Path, dur: float, w: int, h: int, out: Path):
@@ -148,7 +149,8 @@ def box_photo(img_path: Path, dur: float, w: int, h: int, out: Path):
         pillow_heif.register_heif_opener()
     except ImportError:
         pass
-    im = ImageOps.fit(ImageOps.exif_transpose(Image.open(img_path)).convert("RGB"), (int(w * 1.1), int(h * 1.1)))
+    from .smartcrop import fit_image
+    im = fit_image(Image.open(img_path), int(w * 1.1) // 2 * 2, int(h * 1.1) // 2 * 2)
     still = out.with_suffix(".jpg")
     im.save(still, quality=92)
     frames = int(round(dur * FPS))

@@ -8,7 +8,7 @@ Lines are split with "|" (Claude decides the breaks); long lines shrink to fit.
 import re
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from . import config
 
@@ -168,8 +168,8 @@ def header(headline, subline, benefits, images, out: Path):
                 slots.append((x, y, iw, ih, p))
             else:
                 try:
-                    im = ImageOps.exif_transpose(Image.open(p)).convert("RGB")
-                    im = ImageOps.fit(im, (iw, ih))
+                    from .smartcrop import fit_image
+                    im = fit_image(Image.open(p), iw, ih)
                     layer.alpha_composite(_rounded(im, 22) if y > 0 else _rounded_bottom(im, 22), (x, y))
                 except Exception:
                     pass
