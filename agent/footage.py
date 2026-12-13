@@ -5,7 +5,11 @@ import re
 import subprocess
 from pathlib import Path
 
+import logging
+
 from . import config
+
+log = logging.getLogger("footage")
 
 
 def run(cmd, **kw):
@@ -107,3 +111,52 @@ def keep_ranges(speech: list, duration: float):
         capped.append((round(s, 3), round(e, 3)))
         total += e - s
     return capped
+
+
+def motion_profile(path: Path, start: float, end: float, step: float = 0.1):
+    """Frame-to-frame change (mean abs diff on a small grey image) between start and end."""
+    import numpy as np
+    dur = max(0.0, end - start)
+    if dur <= 0:
+        return []
+    w, h = 64, 112
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(path),
+                          "-vf", f"fps={1 / step:.3f},scale={w}:{h},format=gray", "-f", "rawvideo", "-"],
+                         capture_output=True).stdout
+    frames = np.frombuffer(raw, np.uint8)
+    n = len(frames) // (w * h)
+    if n < 2:
+        return []
+    frames = frames[: n * w * h].reshape(n, h, w).astype(np.int16)
+    diffs = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))
+    return [(start + (i + 1) * step, float(d)) for i, d in enumerate(diffs)]
+
+
+def trim_edges(path: Path, ranges: list, window: float = None):
+    """Cut a hand reaching for the phone at the start/end: big motion near the clip edges.
+
+    Looks at the first/last `window` seconds of the kept speech; a spike well above the
+    clip's normal movement means the camera was touched or a hand crossed the frame."""
+    import numpy as np
+    window = config.EDGE_TRIM_SECONDS if window is None else window
+    if not ranges or window <= 0:
+        return ranges
+    ranges = [list(r) for r in ranges]
+    s0, e0 = ranges[0][0], ranges[-1][1]
+    mid = motion_profile(path, s0 + (e0 - s0) * 0.3, s0 + (e0 - s0) * 0.3 + min(6.0, (e0 - s0) * 0.4), 0.2)
+    base = float(np.median([d for _, d in mid])) if mid else 2.0
+    thr = max(config.EDGE_MOTION_MIN, base * config.EDGE_MOTION_FACTOR)
+    head = motion_profile(path, s0, min(e0, s0 + window))
+    spikes = [t for t, d in head if d > thr]
+    if spikes and spikes[-1] + 0.15 < ranges[0][1] - 1.0:
+        log.info("edge trim: start %.2f -> %.2f (motion %.1f > %.1f)", s0, spikes[-1] + 0.15,
+                 max(d for _, d in head), thr)
+        ranges[0][0] = spikes[-1] + 0.15
+    tail = motion_profile(path, max(s0, e0 - window), e0)
+    spikes = [t for t, d in tail if d > thr]
+    if spikes and spikes[0] - 0.2 > ranges[-1][0] + 1.0:
+        log.info("edge trim: end %.2f -> %.2f (motion %.1f > %.1f)", e0, spikes[0] - 0.2,
+                 max(d for _, d in tail), thr)
+        ranges[-1][1] = spikes[0] - 0.2
+    return [(round(a, 3), round(b, 3)) for a, b in ranges if b - a > 0.3]
+

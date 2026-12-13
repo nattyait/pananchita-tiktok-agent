@@ -18,7 +18,7 @@ def _beauty():
     parts = []
     if config.SLIM > 0:
         parts.append(f"scale={W}:{int(H * (1 + config.SLIM)) // 2 * 2},crop={W}:{H}")
-    parts.append(f"eq=brightness={config.BRIGHTNESS}:contrast=1.04:saturation=1.10:gamma=1.05")
+    parts.append(f"eq=brightness={config.BRIGHTNESS}:contrast=1.04:saturation=1.08:gamma={config.GAMMA}")
     if config.SMOOTH > 0:
         parts.append(f"bilateral=sigmaS=8:sigmaR={config.SMOOTH}:planes=1,unsharp=5:5:0.25")
     return "," + ",".join(parts)
@@ -75,10 +75,28 @@ def build_main(src: Path, ranges, src_w, src_h, work: Path, name: str):
         t += duration_of(p)
         junctions.append(round(t, 3))
     out = work / f"{name}_main.mp4"
-    concat(parts, out)
+    joined = work / f"{name}_joined.mp4" if config.AUDIO_CLEAN else out
+    concat(parts, joined)
     for p in parts:
         p.unlink(missing_ok=True)
+    if config.AUDIO_CLEAN:
+        clean_voice(joined, out)
+        joined.unlink(missing_ok=True)
     return out, duration_of(out), junctions[:-1]
+
+
+VOICE_CHAIN = ("highpass=f=80,"                                   # rumble, handling noise
+               "afftdn=nr=14:nf=-35:tn=1,"                          # steady background noise (fans, hum, hiss)
+               "equalizer=f=250:t=q:w=1.0:g=-2,"                    # less boxy
+               "equalizer=f=3500:t=q:w=1.2:g=3,"                    # clearer voice
+               "acompressor=threshold=-20dB:ratio=3:attack=10:release=200:makeup=2,"
+               "loudnorm=I=-14:TP=-1.5:LRA=11")                     # even, phone-loud level
+
+
+def clean_voice(src: Path, out: Path):
+    """Denoise and enhance the speech of the joined talking clip; video is copied untouched."""
+    ff(["-i", str(src), "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-af", VOICE_CHAIN + ",aresample=44100",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-movflags", "+faststart", str(out)])
 
 
 def extract_frames(video: Path, n: int, out_dir: Path, duration: float):

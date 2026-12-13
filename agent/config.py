@@ -108,7 +108,12 @@ FACE_MIN_HIDE = float(env("FACE_MIN_HIDE", "0.8"))
 BEAUTY_ON = env("BEAUTY_ON", "1") == "1"
 SLIM = float(env("SLIM", "0.05"))                # 0.05 = 5% taller/slimmer
 SMOOTH = float(env("SMOOTH", "0.07"))            # skin smoothing strength (0 = off)
-BRIGHTNESS = float(env("BRIGHTNESS", "0.035"))
+BRIGHTNESS = float(env("BRIGHTNESS", "0.055"))         # skin one step brighter (was 0.035)
+GAMMA = float(env("GAMMA", "1.10"))                      # lifts mid-tones (faces) more than highlights
+AUDIO_CLEAN = env("AUDIO_CLEAN", "1") == "1"             # denoise + enhance the voice
+EDGE_TRIM_SECONDS = float(env("EDGE_TRIM_SECONDS", "2.0"))  # look for a hand at the phone in the first/last N s
+EDGE_MOTION_FACTOR = float(env("EDGE_MOTION_FACTOR", "4.0"))
+EDGE_MOTION_MIN = float(env("EDGE_MOTION_MIN", "12.0"))
 ACCENT_COLOR = env("ACCENT_COLOR", "#FFE14D")      # *highlighted* words in the hook
 CTA_COLOR = env("CTA_COLOR", "#FF3E7F")
 

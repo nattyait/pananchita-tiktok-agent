@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from . import (buffer_pub, config, content_editor, dropbox_src, faces, hashtags, knowledge, overlay, planner, render,
                report, sfx, transcribe)
 from .db import connect, now_iso
-from .footage import keep_ranges
+from .footage import keep_ranges, trim_edges
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 logging.getLogger("dropbox").setLevel(logging.WARNING)
@@ -217,6 +217,10 @@ def make_product(con, dbx, kfiles, product, today, slot):
             name = f"c{ci}"
             src = fetch(t["path"], f"talk{t['id']}")
             ranges = keep_ranges(json.loads(t["speech_json"]), t["duration"])
+            try:
+                ranges = trim_edges(src, ranges)
+            except Exception as e:
+                log.warning("clip %d: edge trim skipped (%s)", ci, e)
             main_file, dur, junctions = render.build_main(src, ranges, t["width"], t["height"], work, name)
             log.info("clip %d: %s  %.1fs -> %.1fs (%d cuts)", ci, Path(t["path"]).name, t["duration"], dur, len(junctions))
             boxes = faces.face_boxes(main_file, dur)
