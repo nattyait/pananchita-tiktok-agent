@@ -15,7 +15,7 @@ from pathlib import Path
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-from . import (buffer_pub, config, content_editor, dropbox_src, faces, knowledge, overlay, planner, render,
+from . import (buffer_pub, config, content_editor, dropbox_src, faces, hashtags, knowledge, overlay, planner, render,
                report, sfx, transcribe)
 from .db import connect, now_iso
 from .footage import keep_ranges
@@ -166,7 +166,10 @@ def make_product(con, dbx, kfiles, product, today, slot):
 
         # ---- ended promotions: never show / mention them
         expired = []
+        tag_text = None
         for path, chash in kfiles.get(product, []):
+            if Path(path).name == hashtags.FILE_NAME:
+                tag_text = knowledge._cached(dbx, path, chash).read_text(encoding="utf-8", errors="replace")
             if Path(path).name == config.EXPIRED_PROMO_FILE:
                 txt = knowledge._cached(dbx, path, chash).read_text(encoding="utf-8", errors="replace")
                 expired = [ln.strip(" -•\t") for ln in txt.splitlines() if ln.strip(" -•\t")]
@@ -287,6 +290,7 @@ def make_product(con, dbx, kfiles, product, today, slot):
             clip["final"] = work / f"{today}_{product}_{clip['no']}.mp4"
             render.compose(clip["main"], clip["inserts"], layers, clip["final"], zooms=zooms, sounds=sounds, tiles=tiles)
             clip["plan"] = plan
+            plan["caption"] = hashtags.apply(plan.get("caption", ""), hashtags.for_product(product, tag_text))
         shutil.rmtree(work / "src", ignore_errors=True)
 
         # ---- keep a copy for review (a failure here must not stop the posting)
