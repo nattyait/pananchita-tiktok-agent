@@ -27,11 +27,11 @@ TOKENS = DATA_DIR / "tiktok_tokens.json"
 
 
 def client_key():
-    return os.environ["TIKTOK_CLIENT_KEY"]
+    return os.environ["TIKTOK_CLIENT_KEY"].strip().strip('"\'')
 
 
 def client_secret():
-    return os.environ["TIKTOK_CLIENT_SECRET"]
+    return os.environ["TIKTOK_CLIENT_SECRET"].strip().strip('"\'')
 
 
 def redirect_uri():
