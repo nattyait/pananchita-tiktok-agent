@@ -161,6 +161,16 @@ def choose_talks(con, product, run_id, expired, transcribe_source):
     return chosen
 
 
+def rotation(con):
+    """Every product that still has talking clips, least recently posted first."""
+    st = stock(con)
+    last_used = {r["product"]: r["last"] for r in con.execute(
+        "SELECT product, MAX(started_at) AS last FROM runs WHERE status IN ('done','partial') GROUP BY product")}
+    pool = [p for p, v in st.items() if v["talk"] > 0]
+    pool.sort(key=lambda p: (last_used.get(p) or "", -st[p]["talk"]))
+    return pool
+
+
 def reserve_talks(con, product, run_id):
     talks = free_talks(con, product)[: config.CLIPS_PER_RUN]
     for i, t in enumerate(talks, 1):

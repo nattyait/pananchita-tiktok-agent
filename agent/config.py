@@ -130,6 +130,10 @@ BUFFER_SCHEDULING_TYPE = env("BUFFER_SCHEDULING_TYPE", "notification")
 # Fixed posting time (local, HH:MM): clips made at any time are scheduled for the next
 # occurrence of this time, so they can be reviewed first. Empty = post right after the run.
 POST_AT = env("POST_AT", "07:00")
+# Every product is made each day; product N is posted PRODUCT_GAP_HOURS after product N-1
+# (07:00, 09:00, 11:00, ...). MAX_PRODUCTS_PER_DAY = 0 means all products.
+PRODUCT_GAP_HOURS = float(env("PRODUCT_GAP_HOURS", "2"))
+MAX_PRODUCTS_PER_DAY = int(env("MAX_PRODUCTS_PER_DAY", "0"))
 # Minutes after the run for the first reminder (when POST_AT is empty), and gap between channels.
 POST_DELAY_MINUTES = int(env("POST_DELAY_MINUTES", "10"))
 POST_GAP_MINUTES = int(env("POST_GAP_MINUTES", "5"))

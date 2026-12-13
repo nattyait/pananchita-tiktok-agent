@@ -12,6 +12,7 @@ import shutil
 import sys
 
 from pathlib import Path
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from . import (buffer_pub, config, content_editor, dropbox_src, faces, knowledge, overlay, planner, render,
@@ -144,41 +145,9 @@ def text_layers(plan: dict, clip: dict, work: Path, name: str, items=()):
     return layers, tiles
 
 
-def main():
-    from PIL import features
-    if not features.check("raqm"):
-        log.warning("Pillow has no raqm: Thai text may render incorrectly")
-    con = connect()
-    if "--status" in sys.argv:
-        print(report.status_txt(con))
-        return 0
-
-    tz = ZoneInfo(config.TIMEZONE)
-    # the run belongs to the day its clips are posted (e.g. made at 19:00, posted 07:00 next day)
-    today = buffer_pub.first_slot().astimezone(tz).strftime("%Y-%m-%d")
-    log.info("clips for %s (first post %s)", today, buffer_pub.first_slot().strftime("%Y-%m-%d %H:%M"))
-    if not config.FORCE and con.execute("SELECT 1 FROM runs WHERE run_date=? AND status IN ('done','partial')", (today,)).fetchone():
-        log.info("already ran today (%s); set FORCE=1 to run again", today)
-        return 0
-    if not config.DRY_RUN and len(config.BUFFER_CHANNEL_IDS) < config.CLIPS_PER_RUN:
-        raise SystemExit(f"BUFFER_CHANNEL_IDS needs {config.CLIPS_PER_RUN} channel ids")
-
-    dbx = dropbox_src.client()
-    kfiles = planner.sync_index(con, dbx)
-
-    product, st = planner.pick_product(con)
-    if not product:
-        msg = "ไม่มีคลิปพูดที่ยังไม่ได้ใช้ (" + (", ".join(f"{p}: {v['talk']}" for p, v in st.items()) or "ไม่มีคลิป") + ")"
-        if config.PRODUCT_ONLY:
-            msg = f"สินค้า {config.PRODUCT_ONLY} ไม่มีคลิปพูดที่ยังไม่ได้ใช้ | " + msg
-        log.warning(msg)
-        con.execute("INSERT INTO runs(run_date, started_at, status, note) VALUES (?,?,?,?)", (today, now_iso(), "exhausted", msg))
-        con.commit()
-        report.publish(con, dbx)
-        if not config.DRY_RUN:
-            buffer_pub.create_idea("⚠️ คลิปพูดหมด – เติมคลิปใน Dropbox", msg)
-        return 1
-
+def make_product(con, dbx, kfiles, product, today, slot):
+    """Make and schedule the clips of one product. slot = time of its first post. Returns True if any clip went out."""
+    log.info("=== %s: posts from %s ===", product, slot.strftime("%Y-%m-%d %H:%M"))
     run_id = con.execute("INSERT INTO runs(run_date, started_at, product, status) VALUES (?,?,?,?)",
                          (today, now_iso(), product, "running")).lastrowid
     con.commit()
@@ -228,10 +197,7 @@ def main():
             log.warning(msg)
             con.execute("UPDATE runs SET status='exhausted', note=? WHERE id=?", (msg, run_id))
             con.commit()
-            report.publish(con, dbx)
-            if not config.DRY_RUN:
-                buffer_pub.create_idea("⚠️ คลิปพูดหมด – เติมคลิปใน Dropbox", msg)
-            return 1
+            return False
         if len(talks) < config.CLIPS_PER_RUN:
             log.warning("only %d talking clip(s) left for %s", len(talks), product)
 
@@ -346,7 +312,7 @@ def main():
             channel = config.BUFFER_CHANNEL_IDS[ci - 1]
             try:
                 asset_id = buffer_pub.upload_video(clip["final"])
-                post_id = buffer_pub.create_post(channel, clip["plan"].get("caption", ""), asset_id, buffer_pub.due_time(ci - 1))
+                post_id = buffer_pub.create_post(channel, clip["plan"].get("caption", ""), asset_id, slot + timedelta(minutes=(ci - 1) * config.POST_GAP_MINUTES))
                 planner.mark_used(con, run_id, ci)
                 con.execute("INSERT INTO posts(run_id, clip_no, channel_id, asset_id, buffer_post_id, caption, overlay_json, created_at) VALUES (?,?,?,?,?,?,?,?)",
                             (run_id, ci, channel, asset_id, post_id, clip["plan"].get("caption", ""),
@@ -364,23 +330,78 @@ def main():
         con.execute("UPDATE runs SET status=?, note=? WHERE id=?", (state, f"{ok}/{len(clips)} clips", run_id))
         con.commit()
 
-        st = planner.stock(con)
-        low = [p for p, v in st.items() if v["talk"] < config.CLIPS_PER_RUN]
-        if low and not config.DRY_RUN:
-            buffer_pub.create_idea("⚠️ คลิปพูดใกล้หมด",
-                                   "สินค้าที่เหลือคลิปพูดไม่ถึง 3: " + ", ".join(f"{p} ({st[p]['talk']})" for p in low))
-        report.publish(con, dbx)
         if state in ("done", "dryrun"):
             shutil.rmtree(work, ignore_errors=True)
-        return 0 if ok else 1
+        return bool(ok)
     except Exception as e:
         log.exception("run failed")
         for ci in range(1, config.CLIPS_PER_RUN + 1):
             planner.release(con, run_id, ci)
         con.execute("UPDATE runs SET status='failed', note=? WHERE id=?", (str(e)[:500], run_id))
         con.commit()
+        return False
+
+
+
+def main():
+    from PIL import features
+    if not features.check("raqm"):
+        log.warning("Pillow has no raqm: Thai text may render incorrectly")
+    con = connect()
+    if "--status" in sys.argv:
+        print(report.status_txt(con))
+        return 0
+
+    tz = ZoneInfo(config.TIMEZONE)
+    first = buffer_pub.first_slot()
+    # the run belongs to the day its clips are posted (e.g. made at 19:00, posted from 07:00 next day)
+    today = first.astimezone(tz).strftime("%Y-%m-%d")
+    if not config.DRY_RUN and len(config.BUFFER_CHANNEL_IDS) < config.CLIPS_PER_RUN:
+        raise SystemExit(f"BUFFER_CHANNEL_IDS needs {config.CLIPS_PER_RUN} channel ids")
+
+    dbx = dropbox_src.client()
+    kfiles = planner.sync_index(con, dbx)
+
+    done = [r["product"] for r in con.execute(
+        "SELECT product FROM runs WHERE run_date=? AND status IN ('done','partial') ORDER BY id", (today,))]
+    products = [config.PRODUCT_ONLY] if config.PRODUCT_ONLY else planner.rotation(con)
+    todo = [p for p in products if config.FORCE or p not in done]
+    if config.MAX_PRODUCTS_PER_DAY:
+        todo = todo[: max(0, config.MAX_PRODUCTS_PER_DAY - (0 if config.FORCE else len(done)))]
+    log.info("clips for %s: already done %s, to make %s", today, done or "-", todo or "-")
+
+    if not todo:
+        if not products:
+            st = planner.stock(con)
+            msg = "ไม่มีคลิปพูดที่ยังไม่ได้ใช้ (" + (", ".join(f"{p}: {v['talk']}" for p, v in st.items()) or "ไม่มีคลิป") + ")"
+            log.warning(msg)
+            con.execute("INSERT INTO runs(run_date, started_at, status, note) VALUES (?,?,?,?)", (today, now_iso(), "exhausted", msg))
+            con.commit()
+            if not config.DRY_RUN:
+                buffer_pub.create_idea("⚠️ คลิปพูดหมด – เติมคลิปใน Dropbox", msg)
         report.publish(con, dbx)
-        return 1
+        return 0 if products else 1
+
+    # one product every PRODUCT_GAP_HOURS: 07:00, 09:00, 11:00, ... (after the ones already scheduled)
+    slot_no = 0 if config.FORCE else len(done)
+    any_ok, failed = False, []
+    for product in todo:
+        slot = first + timedelta(hours=config.PRODUCT_GAP_HOURS * slot_no)
+        if make_product(con, dbx, kfiles, product, today, slot):
+            any_ok = True
+            slot_no += 1
+        else:
+            failed.append(product)
+
+    st = planner.stock(con)
+    low = [p for p, v in st.items() if v["talk"] < config.CLIPS_PER_RUN]
+    if low and not config.DRY_RUN:
+        buffer_pub.create_idea("⚠️ คลิปพูดใกล้หมด",
+                               "สินค้าที่เหลือคลิปพูดไม่ถึง 3: " + ", ".join(f"{p} ({st[p]['talk']})" for p in low))
+    report.publish(con, dbx)
+    if failed:
+        log.warning("not made: %s", ", ".join(failed))
+    return 0 if any_ok else 1
 
 
 if __name__ == "__main__":
