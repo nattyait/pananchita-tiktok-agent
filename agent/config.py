@@ -153,4 +153,4 @@ AGENT_NAME = env("AGENT_NAME", "น้องปัน – Content Creator")
 SCRIPTWRITER_NAME = env("SCRIPTWRITER_NAME", "น้องคำ – Scriptwriter")
 SCRIPTS_DIR_NAME = env("SCRIPTS_DIR_NAME", "_บทพูด")          # <root>/_บทพูด/<product>.txt
 OUT_OF_STOCK_FILE = env("OUT_OF_STOCK_FILE", "สินค้าหมด.txt")  # in <product>/ข้อมูลสินค้า/: pause the product
-
+SCRIPT_ONLY = env("SCRIPT_ONLY", "")   # comma-separated products: write scripts only for these (re-runs)

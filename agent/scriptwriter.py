@@ -71,7 +71,7 @@ def _ask(api, who, product, n, kb, said, expired, already) -> list[dict]:
             got = [s for s in got if isinstance(s, dict) and s.get("hook")]
             if got:
                 return got[:n]
-            last = "empty"
+            last = f"empty; stop={msg.stop_reason}; reply={text[:600]!r}"
         except (ValueError, KeyError, TypeError) as e:
             last = f"{type(e).__name__}: {text[:200]!r}"
         log.warning("scriptwriter reply not usable for %s (%s), retrying", product, last)
@@ -100,7 +100,8 @@ def _format(product, scripts, info, who, today) -> str:
 def write_all(con, dbx, kfiles, plan: dict, expired_by_product: dict, publish_idea):
     """plan = {product: {"short": n, "free": n, "runs_out": date|None, "runs_out_th": str}}"""
     who = config.SCRIPTWRITER_NAME
-    todo = sorted(((p, v) for p, v in plan.items() if v["short"] > 0),
+    only = {x.strip() for x in config.SCRIPT_ONLY.split(",") if x.strip()}
+    todo = sorted(((p, v) for p, v in plan.items() if v["short"] > 0 and (not only or p in only)),
                   key=lambda pv: (pv[1].get("runs_out") or date.max, -pv[1]["short"]))
     if not todo:
         log.info("%s: no scripts needed this week", who)
