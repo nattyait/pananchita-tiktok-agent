@@ -132,6 +132,59 @@ def photo_piece(img_path: Path, dur: float, out: Path):
     still.unlink(missing_ok=True)
 
 
+# ------------------------------------------------- small boxes (PiP, tiles) --
+
+def box_video(src: Path, start: float, dur: float, w: int, h: int, out: Path):
+    """A short piece of footage filling a w x h box (centre crop), no sound."""
+    ff(["-ss", f"{max(0, start):.3f}", "-t", f"{dur:.3f}", "-i", str(src),
+        "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={FPS},setsar=1,format=yuv420p",
+        "-an", *ENC, str(out)])
+
+
+def box_photo(img_path: Path, dur: float, w: int, h: int, out: Path):
+    """A photo filling a w x h box with a slow zoom."""
+    try:
+        import pillow_heif
+        pillow_heif.register_heif_opener()
+    except ImportError:
+        pass
+    im = ImageOps.fit(ImageOps.exif_transpose(Image.open(img_path)).convert("RGB"), (int(w * 1.1), int(h * 1.1)))
+    still = out.with_suffix(".jpg")
+    im.save(still, quality=92)
+    frames = int(round(dur * FPS))
+    ff(["-loop", "1", "-i", str(still), "-t", f"{dur:.3f}",
+        "-vf", f"zoompan=z='min(1+0.0012*on,1.06)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={FPS},format=yuv420p",
+        "-an", *ENC, str(out)])
+    still.unlink(missing_ok=True)
+
+
+def round_mask(w: int, h: int, out: Path, radius=26):
+    m = Image.new("L", (w, h), 0)
+    from PIL import ImageDraw
+    ImageDraw.Draw(m).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=255)
+    m.save(out)
+    return out
+
+
+def box_frame(x: int, y: int, w: int, h: int, out: Path, border=8, radius=30):
+    """White rounded border + soft shadow behind a PiP box (full-frame transparent PNG)."""
+    from PIL import ImageDraw
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle((x - border, y - border + 10, x + w + border, y + h + border + 10),
+                                         radius=radius, fill=(0, 0, 0, 120))
+    sh = sh.filter(ImageFilter.GaussianBlur(14))
+    layer.alpha_composite(sh)
+    ImageDraw.Draw(layer).rounded_rectangle((x - border, y - border, x + w + border, y + h + border),
+                                            radius=radius, fill=(255, 255, 255, 255))
+    layer.save(out)
+    return out
+
+
+def _enable(windows):
+    return "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in windows) or "0"
+
+
 # ----------------------------------------------------------------- compose --
 
 def _zoom_filter(zooms):
@@ -155,7 +208,7 @@ def _zoom_filter(zooms):
     return f"zoompan=z='{z}':x='(iw-iw/zoom)*({fx})':y='(ih-ih/zoom)*({fy})':d=1:s={W}x{H}:fps={FPS}"
 
 
-def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms=None, sounds=None):
+def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms=None, sounds=None, tiles=None):
     """inserts: [{"file", "at", "end"}] video pieces laid over the main picture (main audio keeps playing)
     texts:   [{"png", "at", "end"}] full-frame transparent PNGs
     zooms:   [{"start", "end", "x", "y"}] punch-in on the main picture
@@ -172,11 +225,38 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
     vi = 0
     for k, ins in enumerate(inserts):
         dur = ins["end"] - ins["at"]
+        x, y = ins.get("x", 0), ins.get("y", 0)
+        if ins.get("frame"):  # white border + shadow under a PiP box
+            args += ["-loop", "1", "-t", f"{dur:.3f}", "-i", str(ins["frame"])]
+            fc.append(f"[{n}:v]format=rgba,fade=t=in:st=0:d={fade}:alpha=1,fade=t=out:st={dur - fade:.3f}:d={fade}:alpha=1,"
+                      f"setpts=PTS-STARTPTS+{ins['at']:.3f}/TB[f{k}]")
+            fc.append(f"{cur}[f{k}]overlay=eof_action=pass:enable='between(t,{ins['at']:.3f},{ins['end']:.3f})'[v{vi}]")
+            cur, n, vi = f"[v{vi}]", n + 1, vi + 1
         args += ["-i", str(ins["file"])]
-        fc.append(f"[{n}:v]format=yuva420p,trim=0:{dur:.3f},fade=t=in:st=0:d={fade}:alpha=1,"
+        src = f"[{n}:v]"
+        n += 1
+        if ins.get("mask"):
+            args += ["-loop", "1", "-i", str(ins["mask"])]
+            fc.append(f"[{n}:v]format=gray[mk{k}]")
+            fc.append(f"{src}trim=0:{dur:.3f},format=yuva420p[ib{k}]")
+            fc.append(f"[ib{k}][mk{k}]alphamerge[im{k}]")
+            src = f"[im{k}]"
+            n += 1
+        fc.append(f"{src}format=yuva420p,trim=0:{dur:.3f},fade=t=in:st=0:d={fade}:alpha=1,"
                   f"fade=t=out:st={dur - fade:.3f}:d={fade}:alpha=1,setpts=PTS-STARTPTS+{ins['at']:.3f}/TB[i{k}]")
-        fc.append(f"{cur}[i{k}]overlay=eof_action=pass:enable='between(t,{ins['at']:.3f},{ins['end']:.3f})'[v{vi}]")
-        cur, n, vi = f"[v{vi}]", n + 1, vi + 1
+        fc.append(f"{cur}[i{k}]overlay=x={x}:y={y}:eof_action=pass:enable='between(t,{ins['at']:.3f},{ins['end']:.3f})'[v{vi}]")
+        cur, vi = f"[v{vi}]", vi + 1
+    for k, tl in enumerate(tiles or []):   # looping video inside a header picture slot
+        if not tl.get("windows"):
+            continue
+        args += ["-stream_loop", "-1", "-t", f"{tl['duration']:.3f}", "-i", str(tl["file"])]
+        args += ["-loop", "1", "-t", f"{tl['duration']:.3f}", "-i", str(tl["mask"])]
+        fc.append(f"[{n + 1}:v]format=gray[tm{k}]")
+        fc.append(f"[{n}:v]format=yuva420p[tb{k}]")
+        fc.append(f"[tb{k}][tm{k}]alphamerge,setpts=PTS-STARTPTS[tv{k}]")
+        fc.append(f"{cur}[tv{k}]overlay=x={tl['x']}:y={tl['y']}:shortest=0:eof_action=pass:"
+                  f"enable='{_enable(tl['windows'])}'[v{vi}]")
+        cur, n, vi = f"[v{vi}]", n + 2, vi + 1
     for k, tx in enumerate(texts):
         dur = tx["end"] - tx["at"]
         args += ["-loop", "1", "-t", f"{dur:.3f}", "-i", str(tx["png"])]

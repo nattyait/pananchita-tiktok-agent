@@ -59,9 +59,9 @@ TALK_MIN_SPEECH_RATIO = float(env("TALK_MIN_SPEECH_RATIO", "0.30"))
 GAP_KEEP_SECONDS = float(env("GAP_KEEP_SECONDS", "0.25"))   # pauses shorter than this stay
 SPEECH_PAD_SECONDS = float(env("SPEECH_PAD_SECONDS", "0.10"))
 # inserts (B-roll)
-BROLL_RATIO = float(env("BROLL_RATIO", "0.30"))      # max share of the clip covered by inserts
-BROLL_MIN = float(env("BROLL_MIN_SECONDS", "1.8"))
-BROLL_MAX = float(env("BROLL_MAX_SECONDS", "2.8"))
+BROLL_RATIO = float(env("BROLL_RATIO", "0.40"))      # max share of the clip with an insert box on screen
+BROLL_MIN = float(env("BROLL_MIN_SECONDS", "2.5"))
+BROLL_MAX = float(env("BROLL_MAX_SECONDS", "3.5"))
 BROLL_GAP = float(env("BROLL_GAP_SECONDS", "3.0"))   # face time between inserts
 IMAGE_DIR_NAME = env("IMAGE_DIR_NAME", "รูป")
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
@@ -80,13 +80,20 @@ FONT_BODY = env("FONT_BODY", "Prompt-SemiBold.ttf")
 HOOK_Y = int(env("HOOK_Y", "300"))
 POINT_Y = int(env("POINT_Y", "1300"))
 CTA_Y = int(env("CTA_Y", "1320"))
-HEADER_TOP = int(env("HEADER_TOP", "0"))         # header block (pictures + 3 lines) starts here (0 = top edge)
+HEADER_TOP = int(env("HEADER_TOP", "44"))        # header block (pictures + 3 lines) starts here (0 = top edge)
 HEADER_IMG_H = int(env("HEADER_IMG_H", "255"))   # height of the product pictures in the header
 CAPTION_Y = int(env("CAPTION_Y", "1440"))        # baseline of the bottom caption
 HEADLINE_SIZE = int(env("HEADLINE_SIZE", "82"))
 SUBLINE_SIZE = int(env("SUBLINE_SIZE", "50"))
 BENEFITS_SIZE = int(env("BENEFITS_SIZE", "40"))
 CAPTION_SIZE = int(env("CAPTION_SIZE", "68"))
+NOTE_SIZE = int(env("NOTE_SIZE", "34"))
+PROMO_NOTE = env("PROMO_NOTE", "**ตรวจสอบโปรโมชั่นในตะกร้าก่อนกดสั่ง")
+# inserts are shown as a small box (picture-in-picture) where they do not cover the face
+PIP_SIZE = int(env("PIP_SIZE", "440"))
+# brand media for the header (owner photos / brand videos), used for every product
+BRAND_MEDIA_DIR = env("BRAND_MEDIA_DIR", "_รูปแบรนด์")
+BRAND_MEDIA_KEY = "__brand_media__"
 # keep the header off the speaker's face: hide it while a face reaches into it
 FACE_STEP = float(env("FACE_STEP", "0.4"))
 FACE_MARGIN = int(env("FACE_MARGIN", "30"))

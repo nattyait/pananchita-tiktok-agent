@@ -24,8 +24,9 @@ def _cascades():
     return cv2, cv2.CascadeClassifier(d + "haarcascade_frontalface_alt2.xml"), cv2.CascadeClassifier(d + "haarcascade_profileface.xml")
 
 
-def face_tops(video: Path, duration: float):
-    """[(t, top_y_in_1080x1920_or_None)] for t = 0, step, 2*step, ..."""
+def face_boxes(video: Path, duration: float):
+    """[(t, (x0, y0, x1, y1)) in 1080x1920 coords] of the speaker (largest face), gaps filled
+    with the nearest detection. Empty list if no face is ever found."""
     try:
         cv2, front, profile = _cascades()
     except Exception as e:
@@ -41,24 +42,34 @@ def face_tops(video: Path, duration: float):
     out = []
     min_size = (int(70 * SCALE * 2), int(70 * SCALE * 2))
     for i in range(n):
-        g = raw[i * w * h:(i + 1) * w * h].reshape(h, w)
-        g = cv2.equalizeHist(g)
-        boxes = list(front.detectMultiScale(g, 1.1, 4, minSize=min_size))
-        boxes += list(profile.detectMultiScale(g, 1.1, 4, minSize=min_size))
-        flipped = cv2.flip(g, 1)
-        boxes += list(profile.detectMultiScale(flipped, 1.1, 4, minSize=min_size))
-        tops = [y for (x, y, bw, bh) in boxes]
-        out.append((round(i * step, 2), int(min(tops) / SCALE) if tops else None))
-    # fill gaps with the nearest known value
-    known = [(t, y) for t, y in out if y is not None]
+        g = cv2.equalizeHist(raw[i * w * h:(i + 1) * w * h].reshape(h, w))
+        boxes = [tuple(b) for b in front.detectMultiScale(g, 1.1, 4, minSize=min_size)]
+        boxes += [tuple(b) for b in profile.detectMultiScale(g, 1.1, 4, minSize=min_size)]
+        for (x, y, bw, bh) in profile.detectMultiScale(cv2.flip(g, 1), 1.1, 4, minSize=min_size):
+            boxes.append((w - x - bw, y, bw, bh))
+        if boxes:
+            x, y, bw, bh = max(boxes, key=lambda b: b[2] * b[3])   # the speaker = biggest face
+            out.append((round(i * step, 2), (int(x / SCALE), int(y / SCALE), int((x + bw) / SCALE), int((y + bh) / SCALE))))
+        else:
+            out.append((round(i * step, 2), None))
+    known = [(t, b) for t, b in out if b is not None]
     if not known:
-        return out
-    filled = []
-    for t, y in out:
-        if y is None:
-            y = min(known, key=lambda k: abs(k[0] - t))[1]
-        filled.append((t, y))
-    return filled
+        return []
+    return [(t, b if b is not None else min(known, key=lambda k: abs(k[0] - t))[1]) for t, b in out]
+
+
+def face_tops(video: Path, duration: float):
+    return [(t, b[1]) for t, b in face_boxes(video, duration)]
+
+
+def clear_of_face(boxes, rect, start, end, margin=24):
+    """True if rect (x0, y0, x1, y1) stays off the face for the whole [start, end]."""
+    x0, y0, x1, y1 = rect
+    for t, b in boxes:
+        if start - config.FACE_STEP <= t <= end + config.FACE_STEP and b:
+            if not (x1 + margin < b[0] or b[2] + margin < x0 or y1 + margin < b[1] or b[3] + margin < y0):
+                return False
+    return True
 
 
 def header_windows(tops, header_bottom: int, duration: float, inserts=()):

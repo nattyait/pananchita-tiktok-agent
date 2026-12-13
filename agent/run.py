@@ -92,18 +92,34 @@ def add_crops(clip, plan, work: Path):
     return pics
 
 
-def text_layers(plan: dict, duration: float, work: Path, name: str, pictures=(), face_tops=(), inserts=()):
-    """Header (whenever it does not cover the face) + bottom captions + CTA as timed PNG layers."""
-    layers = []
+def text_layers(plan: dict, clip: dict, work: Path, name: str, items=()):
+    """Header (whenever it does not cover the face) + bottom captions + CTA + promo note.
+    Returns (PNG layers, header video tiles)."""
+    duration = clip["duration"]
+    layers, tiles = [], []
     headline = plan.get("headline") or plan.get("hook")
-    p, bottom = overlay.header(headline, plan.get("subline"), plan.get("benefits"), list(pictures), work / f"{name}_header.png")
+    p, bottom, slots = overlay.header(headline, plan.get("subline"), plan.get("benefits"), list(items),
+                                      work / f"{name}_header.png")
+    wins = [(0.0, duration)]
     if p:
-        wins = faces.header_windows(face_tops, bottom, duration, inserts)
+        tops = [(t, b[1]) for t, b in clip.get("boxes") or []]
+        wins = faces.header_windows(tops, bottom, duration)
         hidden = duration - sum(b - a for a, b in wins)
         if hidden > 0.5:
             log.info("%s: header hidden %.1fs to keep the face clear", name, hidden)
         for a, b in wins:
             layers.append({"png": p, "at": a, "end": b, "kind": "header"})
+        for k, (x, y, w, h, item) in enumerate(slots):
+            tile = work / f"{name}_tile{k}.mp4"
+            try:
+                if item.get("video_src"):
+                    render.box_video(item["video_src"], item["start"], min(4.0, item["len"]), w, h, tile)
+                else:
+                    render.box_video(item["video"], 0.0, 5.0, w, h, tile)
+                tiles.append({"file": tile, "x": x, "y": y, "duration": duration, "windows": wins,
+                              "mask": render.round_mask(w, h, work / f"{name}_tmask{k}.png", radius=22)})
+            except Exception as e:
+                log.warning("header video failed: %s", e)
     cta_start = max(1.0, duration - min(4.0, duration * 0.45))
     last = 1.5
     for i, pt in enumerate(plan.get("points") or []):
@@ -115,7 +131,16 @@ def text_layers(plan: dict, duration: float, work: Path, name: str, pictures=(),
     cta_text = plan.get("cta") or "กดตะกร้าด้านล่างได้เลย!"
     if (p := overlay.caption(cta_text, work / f"{name}_cta.png", accent=True)):
         layers.append({"png": p, "at": round(cta_start, 2), "end": round(duration, 2), "kind": "cta"})
-    return layers
+    # promo pictures that do not agree with each other / the text
+    pw = plan.get("promo_warning") or {}
+    ranges = [(0.0, duration)] if pw.get("whole") else [
+        (max(0.0, float(r.get("start", 0))), min(duration, float(r.get("end", 0)))) for r in pw.get("ranges") or []]
+    ranges = [(a, b) for a, b in ranges if b - a >= 1.0]
+    if ranges:
+        note = overlay.note(config.PROMO_NOTE, work / f"{name}_note.png")
+        for a, b in ranges:
+            layers.append({"png": note, "at": round(a, 2), "end": round(b, 2), "kind": "note"})
+    return layers, tiles
 
 
 def main():
@@ -172,54 +197,85 @@ def main():
                 src_cache[path] = local
             return src_cache[path]
 
-        # ---- Video Editor: main clip without pauses, then plan inserts
+        # ---- Video Editor: main clip without pauses, then plan inserts (small boxes off the face)
+        pip = config.PIP_SIZE // 2 * 2
+        mask_pip = render.round_mask(pip, pip, work / "mask_pip.png")
         for ci, t in enumerate(talks, 1):
             name = f"c{ci}"
             src = fetch(t["path"], f"talk{t['id']}")
             ranges = keep_ranges(json.loads(t["speech_json"]), t["duration"])
             main_file, dur, junctions = render.build_main(src, ranges, t["width"], t["height"], work, name)
             log.info("clip %d: %s  %.1fs -> %.1fs (%d cuts)", ci, Path(t["path"]).name, t["duration"], dur, len(junctions))
+            boxes = faces.face_boxes(main_file, dur)
             slots = planner.plan_slots(dur, junctions)
             plan = planner.fill_slots(con, product, run_id, ci, slots, used_images)
             inserts = []
+            spots = [(config.WIDTH - pip - 44, 900), (44, 900), (config.WIDTH - pip - 44, 640), (44, 640)]
             for k, ins in enumerate(plan):
+                spot = next(((x, y) for x, y in spots
+                             if faces.clear_of_face(boxes, (x, y, x + pip, y + pip), ins["at"], ins["end"])), None)
+                if spot is None:   # every spot would cover the face: skip, give the footage back
+                    planner.release_one(con, ins)
+                    continue
+                x, y = spot
                 piece = work / f"{name}_ins{k}.mp4"
                 if ins["kind"] == "video":
                     bsrc = fetch(ins["path"], f"broll{ins['source_id']}")
-                    render.cut_piece(bsrc, ins["start"], ins["start"] + (ins["end"] - ins["at"]),
-                                     ins["width"], ins["height"], piece, audio=False)
+                    render.box_video(bsrc, ins["start"], ins["end"] - ins["at"], pip, pip, piece)
                 else:
                     img = knowledge._cached(dbx, ins["path"], ins["content_hash"])
-                    render.photo_piece(img, ins["end"] - ins["at"], piece)
-                inserts.append({"file": piece, "at": ins["at"], "end": ins["end"], "kind": ins["kind"], "path": ins["path"]})
-            log.info("clip %d: %d inserts (%s)", ci, len(inserts), ", ".join(f"{i['kind']}@{i['at']:.1f}" for i in inserts))
-            clips.append({"no": ci, "talk": t, "main": main_file, "duration": dur, "inserts": inserts,
+                    render.box_photo(img, ins["end"] - ins["at"], pip, pip, piece)
+                inserts.append({"file": piece, "at": ins["at"], "end": ins["end"], "kind": ins["kind"], "path": ins["path"],
+                                "x": x, "y": y, "mask": mask_pip,
+                                "frame": render.box_frame(x, y, pip, pip, work / f"{name}_frame{k}.png"),
+                                "content_hash": ins.get("content_hash")})
+            log.info("clip %d: %d insert boxes (%s)", ci, len(inserts), ", ".join(f"{i['kind']}@{i['at']:.1f}" for i in inserts))
+            clips.append({"no": ci, "talk": t, "main": main_file, "duration": dur, "inserts": inserts, "boxes": boxes,
                           "frames": render.extract_frames(main_file, 8, work / f"frames{ci}", dur),
                           "transcript": transcribe.transcribe(main_file)})
-        shutil.rmtree(work / "src", ignore_errors=True)
 
-        # ---- header photos (shown to Claude so the text matches the promo in the pictures)
+        # ---- header pictures: brand media (owner) + product footage loop / product photos
         header_used = set()
+        brand_media = sorted(kfiles.get(config.BRAND_MEDIA_KEY, []))
         for clip in clips:
-            clip["pictures"] = pick_photos(con, product, dbx, header_used)
-            clip["face_tops"] = faces.face_tops(clip["main"], clip["duration"])
+            items = []
+            if brand_media:
+                path, chash = brand_media[(clip["no"] - 1) % len(brand_media)]
+                local = knowledge._cached(dbx, path, chash)
+                items.append({"video": local, "brand": True} if path.lower().endswith(config.VIDEO_EXTS) else local)
+            piece = planner.take_piece(con, product, run_id, clip["no"], 3.0)
+            if piece:
+                bsrc = fetch(piece["path"], f"broll{piece['source_id']}")
+                items.append({"video_src": bsrc, "start": piece["start"], "len": piece["end"] - piece["start"]})
+            for photo in pick_photos(con, product, dbx, header_used, n=2):
+                if len(items) >= 2:
+                    break
+                items.append(photo)
+            clip["header_items"] = items[:2]
+            clip["pictures"] = [i for i in clip["header_items"] if not isinstance(i, dict)]
+            clip["insert_photos"] = [(i["at"], i["end"], knowledge._cached(dbx, i["path"], i["content_hash"]))
+                                     for i in clip["inserts"] if i["kind"] == "image"]
 
         # ---- Content Editor
         kb = (knowledge.blocks(dbx, kfiles.get(config.BRAND_KEY, []), "ข้อมูลแบรนด์ (ใช้กับทุกสินค้า)")
               + knowledge.blocks(dbx, kfiles.get(product, []), f"ข้อมูลสินค้า: {product}"))
         plans = content_editor.write_content(product, clips, kb)
 
-        # ---- Video Editor: zoom + inserts + text + sound effects in one pass
+        # ---- Video Editor: zoom + inserts + header (with video tiles) + text + sound effects in one pass
         lib = sfx.library(dbx, kfiles.get(config.SFX_KEY, []))
         for clip, plan in zip(clips, plans):
             name = f"c{clip['no']}"
-            pics = add_crops(clip, plan, work)
-            layers = text_layers(plan, clip["duration"], work, name, pics, clip["face_tops"], clip["inserts"])
+            items = list(clip["header_items"])
+            if len(items) < 2:
+                items += add_crops({**clip, "pictures": []}, plan, work)[: 2 - len(items)]
+            layers, tiles = text_layers(plan, clip, work, name, items)
             zooms, sounds = effects(plan, clip["duration"], layers, lib)
-            log.info("clip %d: %d captions, %d zooms, %d sounds", clip["no"], len(layers), len(zooms), len(sounds))
+            log.info("clip %d: %d text layers, %d header videos, %d zooms, %d sounds",
+                     clip["no"], len(layers), len(tiles), len(zooms), len(sounds))
             clip["final"] = work / f"{today}_{product}_{clip['no']}.mp4"
-            render.compose(clip["main"], clip["inserts"], layers, clip["final"], zooms=zooms, sounds=sounds)
+            render.compose(clip["main"], clip["inserts"], layers, clip["final"], zooms=zooms, sounds=sounds, tiles=tiles)
             clip["plan"] = plan
+        shutil.rmtree(work / "src", ignore_errors=True)
 
         # ---- keep a copy for review
         if config.DROPBOX_OUTPUT_PATH:

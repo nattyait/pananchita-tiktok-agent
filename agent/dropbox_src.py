@@ -67,6 +67,10 @@ def scan(dbx):
                 rel = PurePosixPath(e.path_display[len(root):].lstrip("/"))
                 if len(rel.parts) < 2:
                     continue
+                if rel.parts[0] == config.BRAND_MEDIA_DIR:
+                    if e.name.lower().endswith(config.IMAGE_EXTS + config.VIDEO_EXTS):
+                        knowledge.setdefault(config.BRAND_MEDIA_KEY, []).append((e.path_display, e.content_hash))
+                    continue
                 if rel.parts[0] == config.SFX_DIR_NAME:
                     knowledge.setdefault(config.SFX_KEY, []).append((e.path_display, e.content_hash))
                     continue

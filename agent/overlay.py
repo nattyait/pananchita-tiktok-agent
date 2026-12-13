@@ -148,23 +148,29 @@ def _rounded_bottom(im, radius):
 
 
 def header(headline, subline, benefits, images, out: Path):
-    """images: list of PIL-openable paths (0-2). Returns (PNG path, bottom y) or (None, 0)."""
+    """images: up to 2 items, each a path (photo) or {"video": path} (slot left empty for a looping video).
+    Returns (PNG path, bottom y, video slots [(x, y, w, h, item)]) or (None, 0, [])."""
     if not (headline or subline or benefits or images):
-        return None, 0
+        return None, 0, []
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     y = config.HEADER_TOP
     imgs = [p for p in images or [] if p][:2]
+    slots = []
     if imgs:
-        ih, iw, gap = config.HEADER_IMG_H, int(config.HEADER_IMG_H * 1.2), 14
+        ih = config.HEADER_IMG_H // 2 * 2                 # even sizes: the slot may hold a video
+        iw, gap = int(ih * 1.2) // 2 * 2, 16
         total = len(imgs) * iw + (len(imgs) - 1) * gap
         x = (W - total) // 2
         for p in imgs:
-            try:
-                im = Image.open(p).convert("RGB")
-            except Exception:
-                continue
-            im = ImageOps.fit(im, (iw, ih))
-            layer.alpha_composite(_rounded(im, 18) if y > 0 else _rounded_bottom(im, 18), (x, y))
+            if isinstance(p, dict):
+                slots.append((x, y, iw, ih, p))
+            else:
+                try:
+                    im = ImageOps.exif_transpose(Image.open(p)).convert("RGB")
+                    im = ImageOps.fit(im, (iw, ih))
+                    layer.alpha_composite(_rounded(im, 22) if y > 0 else _rounded_bottom(im, 22), (x, y))
+                except Exception:
+                    pass
             x += iw + gap
         y += ih + 22
     else:
@@ -181,7 +187,19 @@ def header(headline, subline, benefits, images, out: Path):
         _outline_line(d, f, text, y)
         y += 10
     _shadow(layer, radius=10, offset=(0, 5), opacity=110).save(out)
-    return out, y + 16
+    return out, y + 16, slots
+
+
+def note(text, out: Path, y=None):
+    """Small outlined line, e.g. **ตรวจสอบโปรโมชั่นในตะกร้าก่อนกดสั่ง"""
+    y = config.CAPTION_Y + 70 if y is None else y
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    f = _font(config.FONT_BODY, config.NOTE_SIZE)
+    stroke = max(3, f.size // 9)
+    d.text((W / 2, y), text, font=f, fill="white", stroke_width=stroke, stroke_fill=(15, 15, 15), anchor="ms")
+    _shadow(layer, radius=8, offset=(0, 4), opacity=100).save(out)
+    return out
 
 
 def caption(text, out: Path, y=None, accent=False):

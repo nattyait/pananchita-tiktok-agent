@@ -30,6 +30,8 @@ SYSTEM = """คุณคือ Content Editor ของแบรนด์ {brand
 - product_shots: 2 จังหวะที่เห็นสินค้าชัดที่สุด (time + x, y = ตำแหน่งสินค้า 0-1) ใช้ตัดรูปสินค้าไปแปะบนหัวคลิป
 - points: คำบรรยายด้านล่างของคลิป 2-4 อัน สรุปสิ่งที่พูดช่วงนั้น บรรทัดเดียว ไม่เกิน 22 ตัวอักษร ใส่ start/end ตามเวลาคำพูด
   ต้องอยู่หลังวินาทีที่ 2 และจบก่อน cta (3.5 วินาทีสุดท้าย) ไม่ทับกัน แต่ละอันยาว 2.5-5 วินาที
+- promo_warning: ดูโปรในรูปบนหัวคลิปและรูปแทรก (มีบอกช่วงเวลา) ถ้ารูปไหนแสดงโปรที่ไม่ตรงกับโปรอื่นในคลิป/ข้อความที่เขียน
+  ให้ใส่ช่วงเวลาของรูปนั้นใน ranges ถ้ารูปบนหัวคลิป (โชว์ทั้งคลิป) ขัดกันเอง ให้ whole = true ถ้าตรงกันหมดหรือไม่มีโปร ให้ whole = false, ranges = []
 - cta: บอกให้ทำอะไรต่อชัดๆ เช่น "กดตะกร้าเหลืองด้านล่างเลย!" "กดตะกร้า สั่งก่อนโปรหมด!" 1 บรรทัด ไม่เกิน 22 ตัวอักษร
   ทุกคลิปต้องมี แม้คนในคลิปไม่ได้พูดชวนซื้อ (ถ้าไม่ได้พูด ยิ่งต้องเขียนให้ชัด) และใส่คำชวนกดตะกร้าในแคปชั่นโพสต์ด้วย
 - zooms: 1-3 ช่วงที่ "ซูมเข้าหาสินค้า" ตอนที่สินค้าอยู่ในภาพและกำลังพูดถึงสินค้า/จุดเด่น ยาวช่วงละ 1.5-3 วินาที ไม่ทับกัน
@@ -41,7 +43,8 @@ SYSTEM = """คุณคือ Content Editor ของแบรนด์ {brand
 ส่งคำตอบโดยเรียก tool submit_clip_plans ครั้งเดียว (ถ้าเรียก tool ไม่ได้ ให้ตอบเป็น JSON ล้วน) โครงสร้าง:
 {{"clips":[{{"clip":1,"angle":"...","headline":"...","subline":"...","benefits":"...",
   "product_shots":[{{"time":12,"x":0.3,"y":0.45}}],"points":[{{"text":"...","start":4,"end":8}}],"cta":"...","caption":"...",
-  "zooms":[{{"start":9,"end":11.5,"x":0.3,"y":0.5}}],"sfx":[{{"time":10,"type":"ding"}}]}}]}}"""
+  "zooms":[{{"start":9,"end":11.5,"x":0.3,"y":0.5}}],"sfx":[{{"time":10,"type":"ding"}}],
+  "promo_warning":{{"whole":false,"ranges":[{{"start":12,"end":15}}]}}}}]}}"""
 
 
 TOOL = {
@@ -75,6 +78,10 @@ TOOL = {
                             "properties": {"start": {"type": "number"}, "end": {"type": "number"},
                                            "x": {"type": "number"}, "y": {"type": "number"}},
                             "required": ["start", "end", "x", "y"]}},
+                        "promo_warning": {"type": "object", "properties": {
+                            "whole": {"type": "boolean"},
+                            "ranges": {"type": "array", "items": {"type": "object", "properties": {
+                                "start": {"type": "number"}, "end": {"type": "number"}}, "required": ["start", "end"]}}}},
                         "sfx": {"type": "array", "items": {
                             "type": "object",
                             "properties": {"time": {"type": "number"}, "type": {"type": "string", "enum": ["ding", "wow"]}},
@@ -140,6 +147,13 @@ def write_content(product: str, clips: list[dict], knowledge: list[dict] | None 
                                                             "data": base64.standard_b64encode(_jpeg(pic)).decode()}})
             except Exception as e:
                 log.warning("could not attach header picture: %s", e)
+        for at, end, pic in c.get("insert_photos") or []:
+            try:
+                content.append({"type": "text", "text": f"รูปแทรกในคลิปนี้ วินาทีที่ {at:.1f}-{end:.1f}:"})
+                content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                            "data": base64.standard_b64encode(_jpeg(pic, 512)).decode()}})
+            except Exception as e:
+                log.warning("could not attach insert picture: %s", e)
         for t, f in c["frames"]:
             content.append({"type": "text", "text": f"วินาทีที่ {t}"})
             content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _b64(f)}})

@@ -172,6 +172,7 @@ def fill_slots(con, product, run_id, clip_no, slots, used_images: set):
             con.execute("UPDATE segments SET end=?, status='reserved', run_id=?, clip_no=? WHERE id=?",
                         (cut, run_id, clip_no, piece["id"]))
             plan.append({"kind": "video", "at": s, "end": e, "path": piece["path"], "source_id": piece["source_id"],
+                         "seg_id": piece["id"],
                          "start": piece["start"], "width": piece["width"], "height": piece["height"]})
             last_src = piece["source_id"]
         elif imgs:
@@ -182,6 +183,28 @@ def fill_slots(con, product, run_id, clip_no, slots, used_images: set):
                          "content_hash": img["content_hash"]})
     con.commit()
     return plan
+
+
+def release_one(con, ins):
+    """Give back one planned insert that could not be placed."""
+    if ins.get("seg_id"):
+        con.execute("UPDATE segments SET status='free', run_id=NULL, clip_no=NULL WHERE id=?", (ins["seg_id"],))
+    if ins.get("image_id"):
+        con.execute("DELETE FROM image_uses WHERE image_id=? AND at=?", (ins["image_id"], ins["at"]))
+    con.commit()
+
+
+def take_piece(con, product, run_id, clip_no, min_len):
+    """Reserve one free footage piece (for the looping video in the header)."""
+    row = con.execute("""
+        SELECT g.id, g.source_id, g.start, g.end, s.path FROM segments g JOIN sources s ON s.id=g.source_id
+        WHERE g.status='free' AND s.missing=0 AND s.product=? AND g.end-g.start >= ?
+        ORDER BY RANDOM() LIMIT 1""", (product, min_len)).fetchone()
+    if not row:
+        return None
+    con.execute("UPDATE segments SET status='reserved', run_id=?, clip_no=? WHERE id=?", (run_id, clip_no, row["id"]))
+    con.commit()
+    return dict(row)
 
 
 # ------------------------------------------------------------------ commit --
