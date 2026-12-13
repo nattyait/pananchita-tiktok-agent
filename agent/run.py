@@ -198,8 +198,14 @@ def main():
             return src_cache[path]
 
         # ---- Video Editor: main clip without pauses, then plan inserts (small boxes off the face)
-        pip = config.PIP_SIZE // 2 * 2
-        mask_pip = render.round_mask(pip, pip, work / "mask_pip.png")
+        pip_sizes = sorted({config.PIP_SIZE // 2 * 2, config.PIP_SIZE_SMALL // 2 * 2}, reverse=True)
+        masks = {sz: render.round_mask(sz, sz, work / f"mask_pip{sz}.png") for sz in pip_sizes}
+
+        def pip_spots(sz):
+            low = config.CAPTION_Y - 90 - sz          # just above the bottom caption
+            side = 24
+            return [(config.WIDTH - sz - side, low), (side, low), (side, 640), (config.WIDTH - sz - side, 640),
+                    (side, 900), (config.WIDTH - sz - side, 900)]
         for ci, t in enumerate(talks, 1):
             name = f"c{ci}"
             src = fetch(t["path"], f"talk{t['id']}")
@@ -209,25 +215,27 @@ def main():
             boxes = faces.face_boxes(main_file, dur)
             slots = planner.plan_slots(dur, junctions)
             plan = planner.fill_slots(con, product, run_id, ci, slots, used_images)
+            if len(plan) < len(slots):
+                log.info("clip %d: %d of %d insert slots filled (not enough unused footage/photos)", ci, len(plan), len(slots))
             inserts = []
-            spots = [(config.WIDTH - pip - 44, 900), (44, 900), (config.WIDTH - pip - 44, 640), (44, 640)]
             for k, ins in enumerate(plan):
-                spot = next(((x, y) for x, y in spots
-                             if faces.clear_of_face(boxes, (x, y, x + pip, y + pip), ins["at"], ins["end"])), None)
+                spot = next(((x, y, sz) for sz in pip_sizes for x, y in pip_spots(sz)
+                             if faces.clear_of_face(boxes, (x, y, x + sz, y + sz), ins["at"], ins["end"])), None)
                 if spot is None:   # every spot would cover the face: skip, give the footage back
+                    log.info("clip %d: insert at %.1fs skipped (every spot covers the face)", ci, ins["at"])
                     planner.release_one(con, ins)
                     continue
-                x, y = spot
+                x, y, sz = spot
                 piece = work / f"{name}_ins{k}.mp4"
                 if ins["kind"] == "video":
                     bsrc = fetch(ins["path"], f"broll{ins['source_id']}")
-                    render.box_video(bsrc, ins["start"], ins["end"] - ins["at"], pip, pip, piece)
+                    render.box_video(bsrc, ins["start"], ins["end"] - ins["at"], sz, sz, piece)
                 else:
                     img = knowledge._cached(dbx, ins["path"], ins["content_hash"])
-                    render.box_photo(img, ins["end"] - ins["at"], pip, pip, piece)
+                    render.box_photo(img, ins["end"] - ins["at"], sz, sz, piece)
                 inserts.append({"file": piece, "at": ins["at"], "end": ins["end"], "kind": ins["kind"], "path": ins["path"],
-                                "x": x, "y": y, "mask": mask_pip,
-                                "frame": render.box_frame(x, y, pip, pip, work / f"{name}_frame{k}.png"),
+                                "x": x, "y": y, "mask": masks[sz],
+                                "frame": render.box_frame(x, y, sz, sz, work / f"{name}_frame{k}.png"),
                                 "content_hash": ins.get("content_hash")})
             log.info("clip %d: %d insert boxes (%s)", ci, len(inserts), ", ".join(f"{i['kind']}@{i['at']:.1f}" for i in inserts))
             clips.append({"no": ci, "talk": t, "main": main_file, "duration": dur, "inserts": inserts, "boxes": boxes,

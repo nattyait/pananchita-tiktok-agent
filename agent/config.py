@@ -80,8 +80,9 @@ FONT_BODY = env("FONT_BODY", "Prompt-SemiBold.ttf")
 HOOK_Y = int(env("HOOK_Y", "300"))
 POINT_Y = int(env("POINT_Y", "1300"))
 CTA_Y = int(env("CTA_Y", "1320"))
-HEADER_TOP = int(env("HEADER_TOP", "44"))        # header block (pictures + 3 lines) starts here (0 = top edge)
-HEADER_IMG_H = int(env("HEADER_IMG_H", "255"))   # height of the product pictures in the header
+HEADER_TOP = int(env("HEADER_TOP", "22"))        # header block (pictures + 3 lines) starts here (0 = top edge)
+HEADER_IMG_H = int(env("HEADER_IMG_H", "290"))   # height of the pictures in the header
+HEADER_SIDE = int(env("HEADER_SIDE", "24"))      # left/right margin: 2 wide pictures fill the rest of the width
 CAPTION_Y = int(env("CAPTION_Y", "1440"))        # baseline of the bottom caption
 HEADLINE_SIZE = int(env("HEADLINE_SIZE", "82"))
 SUBLINE_SIZE = int(env("SUBLINE_SIZE", "50"))
@@ -91,6 +92,7 @@ NOTE_SIZE = int(env("NOTE_SIZE", "34"))
 PROMO_NOTE = env("PROMO_NOTE", "**ตรวจสอบโปรโมชั่นในตะกร้าก่อนกดสั่ง")
 # inserts are shown as a small box (picture-in-picture) where they do not cover the face
 PIP_SIZE = int(env("PIP_SIZE", "440"))
+PIP_SIZE_SMALL = int(env("PIP_SIZE_SMALL", "340"))   # tried when the big box would cover the face
 # brand media for the header (owner photos / brand videos), used for every product
 BRAND_MEDIA_DIR = env("BRAND_MEDIA_DIR", "_รูปแบรนด์")
 BRAND_MEDIA_KEY = "__brand_media__"

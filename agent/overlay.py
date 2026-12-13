@@ -157,8 +157,10 @@ def header(headline, subline, benefits, images, out: Path):
     imgs = [p for p in images or [] if p][:2]
     slots = []
     if imgs:
-        ih = config.HEADER_IMG_H // 2 * 2                 # even sizes: the slot may hold a video
-        iw, gap = int(ih * 1.2) // 2 * 2, 16
+        # wide rectangles that together fill almost the full width (even sizes: a slot may hold a video)
+        gap, side = 16, config.HEADER_SIDE
+        ih = config.HEADER_IMG_H // 2 * 2
+        iw = ((W - 2 * side - gap) // 2) // 2 * 2
         total = len(imgs) * iw + (len(imgs) - 1) * gap
         x = (W - total) // 2
         for p in imgs:
