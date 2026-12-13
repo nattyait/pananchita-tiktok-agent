@@ -15,7 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import (buffer_pub, config, content_editor, dropbox_src, knowledge, overlay, planner, render,
-               report, transcribe)
+               report, sfx, transcribe)
 from .db import connect, now_iso
 from .footage import keep_ranges
 
@@ -26,22 +26,47 @@ for noisy in ("httpx", "httpx2", "huggingface_hub", "faster_whisper"):
 log = logging.getLogger("run")
 
 
+def effects(plan: dict, duration: float, layers: list, lib: dict):
+    """Zooms + sound effects from Claude's plan, plus typing clicks when a caption appears."""
+    zooms, last = [], -9.0
+    for z in sorted(plan.get("zooms") or [], key=lambda z: z.get("start", 0)):
+        s, e = float(z.get("start", 0)), float(z.get("end", 0))
+        e = min(e, s + 3.0, duration - 0.5)
+        if s >= last + 0.5 and e - s >= 1.0:
+            zooms.append({"start": s, "end": e, "x": float(z.get("x", 0.5)), "y": float(z.get("y", 0.5))})
+            last = e
+    sounds = []
+    if config.SFX_ON:
+        for ly in layers:
+            if ly.get("kind") in ("point", "cta"):
+                sounds.append({"file": lib.get("typing"), "at": ly["at"], "volume": sfx.VOLUME["typing"]})
+        for z in zooms:
+            sounds.append({"file": lib.get("whoosh"), "at": max(0, z["start"] - 0.1), "volume": sfx.VOLUME["whoosh"]})
+        prev = -9.0
+        for fx in sorted(plan.get("sfx") or [], key=lambda f: f.get("time", 0)):
+            t, kind = float(fx.get("time", 0)), fx.get("type", "ding")
+            if kind in ("ding", "wow") and 2.5 <= t <= duration - 1 and t - prev >= 3.5:
+                sounds.append({"file": lib.get(kind), "at": t, "volume": sfx.VOLUME[kind]})
+                prev = t
+    return zooms, sounds
+
+
 def text_layers(plan: dict, duration: float, work: Path, name: str):
     """Turn Claude's plan into timed PNG layers."""
     layers = []
     hook_end = min(3.0, duration)
     cta_start = max(hook_end, duration - 3.5)
     if (p := overlay.hook(plan.get("hook"), work / f"{name}_hook.png")):
-        layers.append({"png": p, "at": 0.0, "end": hook_end})
+        layers.append({"png": p, "at": 0.0, "end": hook_end, "kind": "hook"})
     last = hook_end
     for i, pt in enumerate(plan.get("points") or []):
         s = max(last + 0.3, float(pt.get("start", last)))
         e = min(cta_start - 0.2, float(pt.get("end", s + 4)), s + 5.0)
         if e - s >= 1.5 and (png := overlay.point(pt.get("text"), work / f"{name}_p{i}.png")):
-            layers.append({"png": png, "at": round(s, 2), "end": round(e, 2)})
+            layers.append({"png": png, "at": round(s, 2), "end": round(e, 2), "kind": "point"})
             last = e
     if duration > 6 and (p := overlay.cta(plan.get("cta"), work / f"{name}_cta.png")):
-        layers.append({"png": p, "at": round(cta_start, 2), "end": round(duration, 2)})
+        layers.append({"png": p, "at": round(cta_start, 2), "end": round(duration, 2), "kind": "cta"})
     return layers
 
 
@@ -121,7 +146,7 @@ def main():
                 inserts.append({"file": piece, "at": ins["at"], "end": ins["end"], "kind": ins["kind"], "path": ins["path"]})
             log.info("clip %d: %d inserts (%s)", ci, len(inserts), ", ".join(f"{i['kind']}@{i['at']:.1f}" for i in inserts))
             clips.append({"no": ci, "talk": t, "main": main_file, "duration": dur, "inserts": inserts,
-                          "frames": render.extract_frames(main_file, 5, work / f"frames{ci}", dur),
+                          "frames": render.extract_frames(main_file, 8, work / f"frames{ci}", dur),
                           "transcript": transcribe.transcribe(main_file)})
         shutil.rmtree(work / "src", ignore_errors=True)
 
@@ -130,12 +155,15 @@ def main():
               + knowledge.blocks(dbx, kfiles.get(product, []), f"ข้อมูลสินค้า: {product}"))
         plans = content_editor.write_content(product, clips, kb)
 
-        # ---- Video Editor: inserts + text in one pass
+        # ---- Video Editor: zoom + inserts + text + sound effects in one pass
+        lib = sfx.library(dbx, kfiles.get(config.SFX_KEY, []))
         for clip, plan in zip(clips, plans):
             name = f"c{clip['no']}"
             layers = text_layers(plan, clip["duration"], work, name)
+            zooms, sounds = effects(plan, clip["duration"], layers, lib)
+            log.info("clip %d: %d captions, %d zooms, %d sounds", clip["no"], len(layers), len(zooms), len(sounds))
             clip["final"] = work / f"{today}_{product}_{clip['no']}.mp4"
-            render.compose(clip["main"], clip["inserts"], layers, clip["final"])
+            render.compose(clip["main"], clip["inserts"], layers, clip["final"], zooms=zooms, sounds=sounds)
             clip["plan"] = plan
 
         # ---- keep a copy for review

@@ -38,6 +38,11 @@ INFO_DIR_NAME = env("INFO_DIR_NAME", "ข้อมูลสินค้า")
 BRAND_DIR_NAME = env("BRAND_DIR_NAME", "_ข้อมูลแบรนด์")
 PRODUCT_INFO_NAMES = ("ข้อมูลสินค้า.txt", "info.txt")
 BRAND_KEY = "__brand__"
+# Your own sound effects (wow.mp3, ding.wav, typing.*, whoosh.*) — replace the built-in ones
+SFX_DIR_NAME = env("SFX_DIR_NAME", "_เสียงประกอบ")
+SFX_KEY = "__sfx__"
+ZOOM_FACTOR = float(env("ZOOM_FACTOR", "1.18"))
+SFX_ON = env("SFX_ON", "1") == "1"
 MAX_KNOWLEDGE_IMAGES = int(env("MAX_KNOWLEDGE_IMAGES", "12"))
 MAX_KNOWLEDGE_TEXT_CHARS = int(env("MAX_KNOWLEDGE_TEXT_CHARS", "60000"))
 
@@ -69,6 +74,11 @@ WHISPER_MODEL = env("WHISPER_MODEL", "small")
 FONTS_DIR = Path(env("FONTS_DIR", str(Path(__file__).resolve().parent.parent / "fonts")))
 FONT_HEADLINE = env("FONT_HEADLINE", "Prompt-ExtraBold.ttf")
 FONT_BODY = env("FONT_BODY", "Prompt-SemiBold.ttf")
+# vertical positions (px from the top of a 1080x1920 frame). Hook stays at the top with
+# no background; cards sit in the lower part so they do not cover the product at chest height.
+HOOK_Y = int(env("HOOK_Y", "300"))
+POINT_Y = int(env("POINT_Y", "1300"))
+CTA_Y = int(env("CTA_Y", "1320"))
 ACCENT_COLOR = env("ACCENT_COLOR", "#FFE14D")      # *highlighted* words in the hook
 CTA_COLOR = env("CTA_COLOR", "#FF3E7F")
 

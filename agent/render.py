@@ -106,29 +106,70 @@ def photo_piece(img_path: Path, dur: float, out: Path):
 
 # ----------------------------------------------------------------- compose --
 
-def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path):
+def _zoom_filter(zooms):
+    """Punch-in on the product: ease in, hold, ease out. zooms = [{start, end, x, y}] (x, y = focus 0..1)."""
+    if not zooms:
+        return None
+    zf, r = config.ZOOM_FACTOR - 1, 0.35
+    z_terms, x_terms, y_terms, inside = [], [], [], []
+    for zm in zooms:
+        s_, e_ = zm["start"], zm["end"]
+        fx, fy = min(max(zm.get("x", 0.5), 0.0), 1.0), min(max(zm.get("y", 0.5), 0.0), 1.0)
+        b = f"between(it,{s_:.3f},{e_:.3f})"
+        z_terms.append(f"{b}*min(min(1,(it-{s_:.3f})/{r}),({e_:.3f}-it)/{r})")
+        x_terms.append(f"{b}*{fx:.3f}")
+        y_terms.append(f"{b}*{fy:.3f}")
+        inside.append(b)
+    any_ = "+".join(inside)
+    z = f"1+{zf:.3f}*(" + "+".join(z_terms) + ")"
+    fx = "(" + "+".join(x_terms) + f")+0.5*(1-({any_}))"
+    fy = "(" + "+".join(y_terms) + f")+0.5*(1-({any_}))"
+    return f"zoompan=z='{z}':x='(iw-iw/zoom)*({fx})':y='(ih-ih/zoom)*({fy})':d=1:s={W}x{H}:fps={FPS}"
+
+
+def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms=None, sounds=None):
     """inserts: [{"file", "at", "end"}] video pieces laid over the main picture (main audio keeps playing)
-    texts:   [{"png", "at", "end"}] full-frame transparent PNGs."""
+    texts:   [{"png", "at", "end"}] full-frame transparent PNGs
+    zooms:   [{"start", "end", "x", "y"}] punch-in on the main picture
+    sounds:  [{"file", "at", "volume"}] sound effects mixed under the voice"""
     args = ["-i", str(main)]
-    fc, cur, n = [], "[0:v]", 1
+    fc, n = [], 1
+    zf = _zoom_filter(zooms or [])
+    if zf:
+        fc.append(f"[0:v]{zf}[z0]")
+        cur = "[z0]"
+    else:
+        cur = "[0:v]"
     fade = 0.12
+    vi = 0
     for k, ins in enumerate(inserts):
         dur = ins["end"] - ins["at"]
         args += ["-i", str(ins["file"])]
         fc.append(f"[{n}:v]format=yuva420p,trim=0:{dur:.3f},fade=t=in:st=0:d={fade}:alpha=1,"
                   f"fade=t=out:st={dur - fade:.3f}:d={fade}:alpha=1,setpts=PTS-STARTPTS+{ins['at']:.3f}/TB[i{k}]")
-        fc.append(f"{cur}[i{k}]overlay=eof_action=pass:enable='between(t,{ins['at']:.3f},{ins['end']:.3f})'[v{n}]")
-        cur, n = f"[v{n}]", n + 1
+        fc.append(f"{cur}[i{k}]overlay=eof_action=pass:enable='between(t,{ins['at']:.3f},{ins['end']:.3f})'[v{vi}]")
+        cur, n, vi = f"[v{vi}]", n + 1, vi + 1
     for k, tx in enumerate(texts):
         dur = tx["end"] - tx["at"]
         args += ["-loop", "1", "-t", f"{dur:.3f}", "-i", str(tx["png"])]
         fc.append(f"[{n}:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1,fade=t=out:st={max(0, dur - 0.18):.3f}:d=0.18:alpha=1,"
                   f"setpts=PTS-STARTPTS+{tx['at']:.3f}/TB[t{k}]")
-        fc.append(f"{cur}[t{k}]overlay=eof_action=pass:enable='between(t,{tx['at']:.3f},{tx['end']:.3f})'[v{n}]")
-        cur, n = f"[v{n}]", n + 1
-    if not fc:
-        ff(["-i", str(main), "-c", "copy", "-movflags", "+faststart", str(out)])
-        return
+        fc.append(f"{cur}[t{k}]overlay=eof_action=pass:enable='between(t,{tx['at']:.3f},{tx['end']:.3f})'[v{vi}]")
+        cur, n, vi = f"[v{vi}]", n + 1, vi + 1
     fc.append(f"{cur}format=yuv420p[vout]")
-    ff(args + ["-filter_complex", ";".join(fc), "-map", "[vout]", "-map", "0:a?", *ENC,
-               "-c:a", "copy", "-movflags", "+faststart", str(out)])
+
+    sounds = [s_ for s_ in (sounds or []) if s_.get("file")]
+    if sounds:
+        mix = ["[0:a]"]
+        for k, snd in enumerate(sounds):
+            args += ["-i", str(snd["file"])]
+            ms = int(max(0.0, snd["at"]) * 1000)
+            fc.append(f"[{n}:a]aresample=44100,aformat=channel_layouts=stereo,volume={snd.get('volume', 0.5):.2f},"
+                      f"adelay={ms}|{ms}[s{k}]")
+            mix.append(f"[s{k}]")
+            n += 1
+        fc.append("".join(mix) + f"amix=inputs={len(mix)}:duration=first:normalize=0:dropout_transition=0[aout]")
+        amap = ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"]
+    else:
+        amap = ["-map", "0:a?", "-c:a", "copy"]
+    ff(args + ["-filter_complex", ";".join(fc), "-map", "[vout]", *amap, *ENC, "-movflags", "+faststart", str(out)])

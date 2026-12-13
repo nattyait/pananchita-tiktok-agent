@@ -50,7 +50,8 @@ def _shadow(layer, radius=10, offset=(0, 6), opacity=140):
     return out
 
 
-def hook(text, out: Path, y=300):
+def hook(text, out: Path, y=None):
+    y = config.HOOK_Y if y is None else y
     lines = _lines(text)
     if not lines:
         return None
@@ -93,10 +94,12 @@ def _card(text, out, y, fill, color, font_name, size, accent=None):
     return out
 
 
-def point(text, out: Path, y=1080):
+def point(text, out: Path, y=None):
+    y = config.POINT_Y if y is None else y
     return _card(text, out, y, fill=(255, 255, 255, 240), color=(28, 28, 32), font_name=config.FONT_BODY,
                  size=66, accent=config.CTA_COLOR)
 
 
-def cta(text, out: Path, y=1240):
+def cta(text, out: Path, y=None):
+    y = config.CTA_Y if y is None else y
     return _card(text, out, y, fill=config.CTA_COLOR, color="white", font_name=config.FONT_HEADLINE, size=72)

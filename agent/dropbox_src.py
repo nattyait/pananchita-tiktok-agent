@@ -67,6 +67,9 @@ def scan(dbx):
                 rel = PurePosixPath(e.path_display[len(root):].lstrip("/"))
                 if len(rel.parts) < 2:
                     continue
+                if rel.parts[0] == config.SFX_DIR_NAME:
+                    knowledge.setdefault(config.SFX_KEY, []).append((e.path_display, e.content_hash))
+                    continue
                 if rel.parts[0] == config.BRAND_DIR_NAME:
                     knowledge.setdefault(config.BRAND_KEY, []).append((e.path_display, e.content_hash))
                     continue
@@ -104,6 +107,15 @@ def download(dbx, path, dest: Path):
 
 
 def upload(dbx, local: Path, dropbox_path: str):
+    _upload(dbx, local, dropbox_path)
+    size = local.stat().st_size
+    got = dbx.files_get_metadata(dropbox_path).size
+    log.info("uploaded %s (%.1f MB)", dropbox_path, got / 1e6)
+    if got != size:
+        raise RuntimeError(f"Dropbox upload incomplete for {dropbox_path}: {got} of {size} bytes")
+
+
+def _upload(dbx, local: Path, dropbox_path: str):
     size = local.stat().st_size
     chunk = 8 * 1024 * 1024
     with open(local, "rb") as f:
