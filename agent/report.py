@@ -97,3 +97,92 @@ def publish(con, dbx):
         dropbox_src.upload_text(dbx, status_txt(con), f"{root}/_ฟุตเทจคงเหลือ.txt")
     except Exception as e:
         log.warning("could not write ledger files to Dropbox: %s", e)
+
+
+# ------------------------------------------------------------ weekly plan --
+
+WEEKDAYS_TH = ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"]
+
+
+def weekly_plan(con, post_date: str):
+    """How many talking clips each product needs so posting can run until the next Sunday.
+
+    Called from the Friday-evening run (whose clips post on Saturday). Clips already made in
+    this run are not counted again; the days still to cover are the day after `post_date`
+    up to and including the following Sunday. Products take turns least-recently-posted
+    first, `MAX_PRODUCTS_PER_DAY` a day, `CLIPS_PER_RUN` talking clips per turn.
+    """
+    from datetime import date, timedelta
+    from . import planner
+
+    d0 = date.fromisoformat(post_date)
+    end = d0 + timedelta(days=(6 - d0.weekday()) or 7)        # next Sunday after the posting day
+    if (end - d0).days < 7:
+        end += timedelta(days=7)
+    days = [d0 + timedelta(days=i) for i in range(1, (end - d0).days + 1)]
+
+    st = planner.stock(con)
+    products = [r["product"] for r in con.execute(
+        "SELECT DISTINCT product FROM sources WHERE kind='talk' AND missing=0 ORDER BY product")]
+    free = {p: st.get(p, {}).get("talk", 0) for p in products}
+    last = {r["product"]: r["last"] for r in con.execute(
+        "SELECT product, MAX(started_at) last FROM runs WHERE status IN ('done','partial') GROUP BY product")}
+    order = sorted(products, key=lambda p: (last.get(p) or "", -free[p]))
+    per_day = config.MAX_PRODUCTS_PER_DAY or len(products)
+    clips = config.CLIPS_PER_RUN
+
+    need = {p: 0 for p in products}
+    left = dict(free)
+    runs_out = {}
+    schedule = []
+    i = 0
+    for d in days:
+        today = []
+        for _ in range(min(per_day, len(order))):
+            p = order[i % len(order)]
+            i += 1
+            today.append(p)
+            need[p] += clips
+            if left[p] < clips and p not in runs_out:
+                runs_out[p] = d
+            left[p] -= clips
+        schedule.append((d, today))
+
+    def th(d):
+        return f"{WEEKDAYS_TH[d.weekday()]} {d.day}/{d.month}"
+
+    total_short = sum(max(0, need[p] - free[p]) for p in products)
+    lines = [f"สรุปคลิปพูด สำหรับลง {th(days[0])} – {th(days[-1])} ({len(days)} วัน)",
+             f"วันละ {per_day} สินค้า × {clips} ช่อง = {per_day * clips} คลิปพูดต่อวัน", ""]
+    for p in sorted(products, key=lambda p: -(need[p] - free[p])):
+        short = max(0, need[p] - free[p])
+        mark = f"ต้องถ่ายเพิ่ม {short} คลิป" if short else "พอแล้ว ✅"
+        out = f" (คลิปไม่พอตั้งแต่ {th(runs_out[p])})" if p in runs_out else ""
+        lines.append(f"• {p}: เหลือ {free[p]} | ต้องใช้ {need[p]} | {mark}{out}")
+    lines += ["", f"รวมต้องถ่ายเพิ่ม {total_short} คลิป" if total_short else "คลิปพอถึงวันอาทิตย์หน้าแล้ว ✅",
+              "", "ลำดับที่คาดว่าจะลง:"]
+    lines += [f"  {th(d)}: {', '.join(ps)}" for d, ps in schedule]
+    lines += ["", f"นับเฉพาะคลิปพูดที่ใช้ได้ (พูดอย่างน้อย {config.MIN_MAIN_SPEECH:.0f} วิ ไม่พูดถึงโปรที่หมดแล้ว)",
+              "เพิ่มคลิปในโฟลเดอร์สินค้าเดิมได้เลย ระบบจะใช้ในรอบ 19:00 ถัดไป"]
+    title = (f"📋 สรุปคลิปรายสัปดาห์: ต้องถ่ายเพิ่ม {total_short} คลิป" if total_short
+             else "📋 สรุปคลิปรายสัปดาห์: คลิปพอแล้ว")
+    return title, "\n".join(lines)
+
+
+def weekly(con, dbx, post_date: str, publish_idea):
+    """Run the weekly summary when due. Never breaks the run."""
+    from datetime import date
+    try:
+        due = date.fromisoformat(post_date).weekday() == (config.WEEKLY_REPORT_WEEKDAY + 1) % 7
+        if not (due or config.WEEKLY_REPORT_NOW):
+            return
+        title, text = weekly_plan(con, post_date)
+        log.info("%s\n%s", title, text)
+        try:
+            dropbox_src.upload_text(dbx, text, f"{config.DROPBOX_LOG_PATH.rstrip('/')}/_สรุปคลิปรายสัปดาห์.txt")
+        except Exception as e:
+            log.warning("could not write weekly summary to Dropbox: %s", e)
+        if not config.DRY_RUN or config.WEEKLY_REPORT_NOW:
+            publish_idea(title, text)
+    except Exception as e:
+        log.warning("weekly summary failed: %s", e)

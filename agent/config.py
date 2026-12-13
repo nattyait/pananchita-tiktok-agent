@@ -143,3 +143,8 @@ DRY_RUN = env("DRY_RUN", "0") == "1"          # render only, no Buffer posts
 FORCE = env("FORCE", "0") == "1"              # allow a 2nd run on the same day
 TIMEZONE = env("TZ_NAME", "Asia/Bangkok")
 VIDEO_EXTS = (".mov", ".mp4", ".m4v")
+
+# Weekly footage summary (Buffer idea + Dropbox file). Weekday of the RUN: 0=Mon ... 4=Fri.
+WEEKLY_REPORT_WEEKDAY = int(env("WEEKLY_REPORT_WEEKDAY", "4"))
+WEEKLY_REPORT_NOW = env("WEEKLY_REPORT_NOW", "0") == "1"   # 1 = send it on the next run whatever the day
+

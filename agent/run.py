@@ -387,6 +387,7 @@ def main():
             if not config.DRY_RUN:
                 buffer_pub.create_idea("⚠️ คลิปพูดหมด – เติมคลิปใน Dropbox", msg)
         report.publish(con, dbx)
+        report.weekly(con, dbx, today, buffer_pub.create_idea)
         return 0 if products else 1
 
     # one product every PRODUCT_GAP_HOURS: 07:00, 09:00, 11:00, ... (after the ones already scheduled)
@@ -406,6 +407,7 @@ def main():
         buffer_pub.create_idea("⚠️ คลิปพูดใกล้หมด",
                                "สินค้าที่เหลือคลิปพูดไม่ถึง 3: " + ", ".join(f"{p} ({st[p]['talk']})" for p in low))
     report.publish(con, dbx)
+    report.weekly(con, dbx, today, buffer_pub.create_idea)
     if failed:
         log.warning("not made: %s", ", ".join(failed))
     return 0 if any_ok else 1
