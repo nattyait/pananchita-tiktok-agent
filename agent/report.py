@@ -104,7 +104,7 @@ def publish(con, dbx):
 WEEKDAYS_TH = ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"]
 
 
-def weekly_plan(con, post_date: str):
+def weekly_plan(con, post_date: str, paused=frozenset()):
     """How many talking clips each product needs so posting can run until the next Sunday.
 
     Called from the Friday-evening run (whose clips post on Saturday). Clips already made in
@@ -123,7 +123,8 @@ def weekly_plan(con, post_date: str):
 
     st = planner.stock(con)
     products = [r["product"] for r in con.execute(
-        "SELECT DISTINCT product FROM sources WHERE kind='talk' AND missing=0 ORDER BY product")]
+        "SELECT DISTINCT product FROM sources WHERE kind='talk' AND missing=0 ORDER BY product")
+        if r["product"] not in paused]
     free = {p: st.get(p, {}).get("talk", 0) for p in products}
     last = {r["product"]: r["last"] for r in con.execute(
         "SELECT product, MAX(started_at) last FROM runs WHERE status IN ('done','partial') GROUP BY product")}
@@ -162,21 +163,29 @@ def weekly_plan(con, post_date: str):
     lines += ["", f"รวมต้องถ่ายเพิ่ม {total_short} คลิป" if total_short else "คลิปพอถึงวันอาทิตย์หน้าแล้ว ✅",
               "", "ลำดับที่คาดว่าจะลง:"]
     lines += [f"  {th(d)}: {', '.join(ps)}" for d, ps in schedule]
+    if paused:
+        lines += ["", "พักไว้ (สินค้าขาด ไม่ลงคลิป ไม่ต้องถ่ายเพิ่ม): " + ", ".join(sorted(paused))]
     lines += ["", f"นับเฉพาะคลิปพูดที่ใช้ได้ (พูดอย่างน้อย {config.MIN_MAIN_SPEECH:.0f} วิ ไม่พูดถึงโปรที่หมดแล้ว)",
               "เพิ่มคลิปในโฟลเดอร์สินค้าเดิมได้เลย น้องจะใช้ในรอบ 19:00 ถัดไป", "", f"— {config.AGENT_NAME}"]
     title = (f"📋 สรุปคลิปรายสัปดาห์: ต้องถ่ายเพิ่ม {total_short} คลิป" if total_short
              else "📋 สรุปคลิปรายสัปดาห์: คลิปพอแล้ว")
-    return title, "\n".join(lines)
+    data = {p: {"free": free[p], "need": need[p], "short": max(0, need[p] - free[p]),
+                "runs_out": runs_out.get(p), "runs_out_th": th(runs_out[p]) if p in runs_out else ""}
+            for p in products}
+    return title, "\n".join(lines), data
 
 
-def weekly(con, dbx, post_date: str, publish_idea):
+def weekly(con, dbx, post_date: str, publish_idea, kfiles=None):
     """Run the weekly summary when due. Never breaks the run."""
     from datetime import date
     try:
         due = date.fromisoformat(post_date).weekday() == (config.WEEKLY_REPORT_WEEKDAY + 1) % 7
         if not (due or config.WEEKLY_REPORT_NOW):
             return
-        title, text = weekly_plan(con, post_date)
+        from . import planner, scriptwriter
+        kfiles = kfiles or {}
+        paused = planner.paused_products(dbx, kfiles)
+        title, text, data = weekly_plan(con, post_date, paused)
         log.info("%s\n%s", title, text)
         try:
             dropbox_src.upload_text(dbx, text, f"{config.DROPBOX_LOG_PATH.rstrip('/')}/_สรุปคลิปรายสัปดาห์.txt")
@@ -184,5 +193,10 @@ def weekly(con, dbx, post_date: str, publish_idea):
             log.warning("could not write weekly summary to Dropbox: %s", e)
         if not config.DRY_RUN or config.WEEKLY_REPORT_NOW:
             publish_idea(title, text)
+            expired = {p: planner.flag_lines(dbx, kfiles, p, config.EXPIRED_PROMO_FILE) or [] for p in data}
+            try:
+                scriptwriter.write_all(con, dbx, kfiles, data, expired, publish_idea)
+            except Exception as e:
+                log.warning("scriptwriter failed: %s", e)
     except Exception as e:
         log.warning("weekly summary failed: %s", e)

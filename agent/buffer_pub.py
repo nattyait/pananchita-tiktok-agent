@@ -88,11 +88,11 @@ def due_time(index: int) -> datetime:
     return first_slot() + timedelta(minutes=index * config.POST_GAP_MINUTES)
 
 
-def create_idea(title: str, text: str):
+def create_idea(title: str, text: str, who: str | None = None):
     """Leave a visible note in Buffer (used for 'footage running out' warnings)."""
     try:
         gql("""mutation($input: CreateIdeaInput!){ createIdea(input:$input){ __typename } }""",
             {"input": {"organizationId": config.BUFFER_ORG_ID,
-                       "content": {"title": f"[{config.AGENT_NAME}] {title}", "text": f"{text}\n\n— {config.AGENT_NAME}"}}})
+                       "content": {"title": f"[{who or config.AGENT_NAME}] {title}", "text": f"{text}\n\n— {who or config.AGENT_NAME}"}}})
     except Exception as e:  # a warning must never break the run
         log.warning("could not create Buffer idea: %s", e)

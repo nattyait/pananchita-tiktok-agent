@@ -371,7 +371,10 @@ def main():
 
     done = [r["product"] for r in con.execute(
         "SELECT product FROM runs WHERE run_date=? AND status IN ('done','partial') ORDER BY id", (today,))]
-    products = [config.PRODUCT_ONLY] if config.PRODUCT_ONLY else planner.rotation(con)
+    paused = planner.paused_products(dbx, kfiles)
+    if paused:
+        log.info("paused (สินค้าหมด): %s", ", ".join(sorted(paused)))
+    products = [config.PRODUCT_ONLY] if config.PRODUCT_ONLY else [p for p in planner.rotation(con) if p not in paused]
     todo = [p for p in products if config.FORCE or p not in done]
     if config.MAX_PRODUCTS_PER_DAY:
         todo = todo[: max(0, config.MAX_PRODUCTS_PER_DAY - (0 if config.FORCE else len(done)))]
@@ -387,7 +390,7 @@ def main():
             if not config.DRY_RUN:
                 buffer_pub.create_idea("⚠️ คลิปพูดหมด – เติมคลิปใน Dropbox", msg)
         report.publish(con, dbx)
-        report.weekly(con, dbx, today, buffer_pub.create_idea)
+        report.weekly(con, dbx, today, buffer_pub.create_idea, kfiles)
         return 0 if products else 1
 
     # one product every PRODUCT_GAP_HOURS: 07:00, 09:00, 11:00, ... (after the ones already scheduled)
@@ -402,12 +405,12 @@ def main():
             failed.append(product)
 
     st = planner.stock(con)
-    low = [p for p, v in st.items() if v["talk"] < config.CLIPS_PER_RUN]
+    low = [p for p, v in st.items() if v["talk"] < config.CLIPS_PER_RUN and p not in paused]
     if low and not config.DRY_RUN:
         buffer_pub.create_idea("⚠️ คลิปพูดใกล้หมด",
                                "สินค้าที่เหลือคลิปพูดไม่ถึง 3: " + ", ".join(f"{p} ({st[p]['talk']})" for p in low))
     report.publish(con, dbx)
-    report.weekly(con, dbx, today, buffer_pub.create_idea)
+    report.weekly(con, dbx, today, buffer_pub.create_idea, kfiles)
     if failed:
         log.warning("not made: %s", ", ".join(failed))
     return 0 if any_ok else 1

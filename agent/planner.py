@@ -282,3 +282,23 @@ def release(con, run_id, clip_no):
     con.execute("UPDATE segments SET status='free', run_id=NULL, clip_no=NULL WHERE run_id=? AND clip_no=? AND status='reserved'", (run_id, clip_no))
     con.execute("DELETE FROM image_uses WHERE run_id=? AND clip_no=?", (run_id, clip_no))
     con.commit()
+
+
+# ------------------------------------------------------------- flag files --
+
+def flag_lines(dbx, kfiles, product, file_name) -> list[str] | None:
+    """Lines of <product>/ข้อมูลสินค้า/<file_name>, or None when the file is not there."""
+    from pathlib import PurePosixPath
+    from . import knowledge
+    for path, chash in kfiles.get(product, []):
+        if PurePosixPath(path).name == file_name:
+            txt = knowledge._cached(dbx, path, chash).read_text(encoding="utf-8", errors="replace")
+            return [ln.strip(" -•\t") for ln in txt.splitlines() if ln.strip(" -•\t")]
+    return None
+
+
+def paused_products(dbx, kfiles) -> set[str]:
+    """Products with a สินค้าหมด.txt file: out of stock, no clips and no scripts for now."""
+    return {p for p in kfiles if p and not p.startswith("__") and
+            flag_lines(dbx, kfiles, p, config.OUT_OF_STOCK_FILE) is not None}
+
