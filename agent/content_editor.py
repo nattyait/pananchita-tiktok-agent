@@ -26,7 +26,7 @@ SYSTEM = """คุณคือ Content Editor ของแบรนด์ {brand
 - cta: ชวนกดตะกร้า สั้นๆ 1 บรรทัด ไม่เกิน 16 ตัวอักษร
 - caption: แคปชั่นโพสต์ 1-3 ประโยคสั้น + แฮชแท็ก 4-6 อัน (มี #ปนันชิตา) ยาวรวมไม่เกิน 300 ตัวอักษร
 
-ส่งคำตอบผ่าน tool submit_clip_plans เท่านั้น ตัวอย่างโครงสร้าง:
+ส่งคำตอบโดยเรียก tool submit_clip_plans ครั้งเดียว (ถ้าเรียก tool ไม่ได้ ให้ตอบเป็น JSON ล้วน) โครงสร้าง:
 {{"clips":[{{"clip":1,"angle":"...","hook":"...","points":[{{"text":"...","start":4,"end":8}}],"cta":"...","caption":"..."}}]}}"""
 
 
@@ -98,16 +98,19 @@ def write_content(product: str, clips: list[dict], knowledge: list[dict] | None 
     last_err = None
     for attempt in range(2):
         msg = api.messages.create(model=config.CLAUDE_MODEL, max_tokens=4000, system=system,
-                                  tools=[TOOL], tool_choice={"type": "tool", "name": TOOL["name"]},
+                                  tools=[TOOL], tool_choice={"type": "auto"},
                                   messages=[{"role": "user", "content": content}])
+        text = "".join(getattr(b, "text", "") or "" for b in msg.content if b.type == "text")
         try:
-            data = next(b.input for b in msg.content if b.type == "tool_use")
+            data = next((b.input for b in msg.content if b.type == "tool_use"), None)
+            if data is None:  # answered in plain text: take the JSON out of it
+                data = json.loads(text[text.index("{"): text.rindex("}") + 1])
             plans = sorted(data["clips"], key=lambda c: c.get("clip", 0))
             if len(plans) >= len(clips):
                 return plans[: len(clips)]
             last_err = f"got {len(plans)} plans"
-        except (StopIteration, KeyError, TypeError) as e:
-            text = "".join(getattr(b, "text", "") for b in msg.content)
-            last_err = f"{type(e).__name__}; stop_reason={msg.stop_reason}; reply={text[:300]!r}"
+        except (ValueError, KeyError, TypeError) as e:
+            last_err = (f"{type(e).__name__}; stop_reason={msg.stop_reason}; "
+                        f"blocks={[b.type for b in msg.content]}; reply={text[:400]!r}")
         log.warning("content editor reply not usable (%s), retrying", last_err)
     raise RuntimeError(f"Content Editor failed: {last_err}")
