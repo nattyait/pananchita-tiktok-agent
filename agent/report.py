@@ -192,7 +192,8 @@ def weekly(con, dbx, post_date: str, publish_idea, kfiles=None):
         except Exception as e:
             log.warning("could not write weekly summary to Dropbox: %s", e)
         if not config.DRY_RUN or config.WEEKLY_REPORT_NOW:
-            publish_idea(title, text)
+            if not config.SCRIPT_ONLY:
+                publish_idea(title, text)
             expired = {p: planner.flag_lines(dbx, kfiles, p, config.EXPIRED_PROMO_FILE) or [] for p in data}
             try:
                 scriptwriter.write_all(con, dbx, kfiles, data, expired, publish_idea)
