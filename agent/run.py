@@ -1,7 +1,10 @@
 """Daily run: Video Editor -> Content Editor -> Video Editor -> Publisher.
 
+Each clip = one talking video kept whole (pauses removed) + inserts of
+non-talking footage / product photos laid over it + text on top.
+
 python -m agent.run            # full run (what the Railway cron calls)
-python -m agent.run --status   # show footage left per product
+python -m agent.run --status   # footage left per product
 """
 import json
 import logging
@@ -11,14 +14,40 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import buffer_pub, config, content_editor, dropbox_src, knowledge, planner, render, report
+from . import (buffer_pub, config, content_editor, dropbox_src, knowledge, overlay, planner, render,
+               report, transcribe)
 from .db import connect, now_iso
+from .footage import keep_ranges
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+logging.getLogger("dropbox").setLevel(logging.WARNING)
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("run")
 
 
+def text_layers(plan: dict, duration: float, work: Path, name: str):
+    """Turn Claude's plan into timed PNG layers."""
+    layers = []
+    hook_end = min(3.0, duration)
+    cta_start = max(hook_end, duration - 3.5)
+    if (p := overlay.hook(plan.get("hook"), work / f"{name}_hook.png")):
+        layers.append({"png": p, "at": 0.0, "end": hook_end})
+    last = hook_end
+    for i, pt in enumerate(plan.get("points") or []):
+        s = max(last + 0.3, float(pt.get("start", last)))
+        e = min(cta_start - 0.2, float(pt.get("end", s + 4)), s + 5.0)
+        if e - s >= 1.5 and (png := overlay.point(pt.get("text"), work / f"{name}_p{i}.png")):
+            layers.append({"png": png, "at": round(s, 2), "end": round(e, 2)})
+            last = e
+    if duration > 6 and (p := overlay.cta(plan.get("cta"), work / f"{name}_cta.png")):
+        layers.append({"png": p, "at": round(cta_start, 2), "end": round(duration, 2)})
+    return layers
+
+
 def main():
+    from PIL import features
+    if not features.check("raqm"):
+        log.warning("Pillow has no raqm: Thai text may render incorrectly")
     con = connect()
     if "--status" in sys.argv:
         print(report.status_txt(con))
@@ -35,86 +64,107 @@ def main():
     dbx = dropbox_src.client()
     kfiles = planner.sync_index(con, dbx)
 
-    product, free = planner.pick_product(con)
+    product, st = planner.pick_product(con)
     if not product:
-        msg = "ฟุตเทจไม่พอทำคลิปวันนี้ (ต้องมีอย่างน้อย %.0f วินาทีต่อสินค้า) คงเหลือ: %s" % (
-            config.CLIP_SECONDS * config.CLIPS_PER_RUN, ", ".join(f"{p} {s:.0f}s" for p, s in free.items()) or "ไม่มี")
+        msg = "ไม่มีคลิปพูดที่ยังไม่ได้ใช้ (" + (", ".join(f"{p}: {v['talk']}" for p, v in st.items()) or "ไม่มีคลิป") + ")"
+        if config.PRODUCT_ONLY:
+            msg = f"สินค้า {config.PRODUCT_ONLY} ไม่มีคลิปพูดที่ยังไม่ได้ใช้ | " + msg
         log.warning(msg)
         con.execute("INSERT INTO runs(run_date, started_at, status, note) VALUES (?,?,?,?)", (today, now_iso(), "exhausted", msg))
         con.commit()
         report.publish(con, dbx)
         if not config.DRY_RUN:
-            buffer_pub.create_idea("⚠️ ฟุตเทจหมด – เติมคลิปใน Dropbox", msg)
+            buffer_pub.create_idea("⚠️ คลิปพูดหมด – เติมคลิปใน Dropbox", msg)
         return 1
 
     run_id = con.execute("INSERT INTO runs(run_date, started_at, product, status) VALUES (?,?,?,?)",
                          (today, now_iso(), product, "running")).lastrowid
     con.commit()
-    log.info("run %s: product=%s", run_id, product)
     work = config.WORK_DIR / f"run{run_id}"
     work.mkdir(parents=True, exist_ok=True)
 
     try:
-        clips = planner.allocate(con, product, run_id)
+        talks = planner.reserve_talks(con, product, run_id)
+        log.info("run %s: product=%s, %d talking clip(s)", run_id, product, len(talks))
+        if len(talks) < config.CLIPS_PER_RUN:
+            log.warning("only %d talking clip(s) left for %s", len(talks), product)
 
-        # ---- Video Editor: download only the takes we need, cut, join
-        src_cache = {}
-        for ci, clip in enumerate(clips, 1):
-            parts = []
-            for si, seg in enumerate(clip["segments"]):
-                if seg["source_id"] not in src_cache:
-                    srow = con.execute("SELECT * FROM sources WHERE id=?", (seg["source_id"],)).fetchone()
-                    local = work / "src" / f"{seg['source_id']}{Path(srow['path']).suffix}"
-                    dropbox_src.download(dbx, srow["path"], local)
-                    src_cache[seg["source_id"]] = (local, srow)
-                local, srow = src_cache[seg["source_id"]]
-                part = work / f"c{ci}_{si:02d}.mp4"
-                render.cut_segment(local, seg["start"], seg["end"], srow["width"], srow["height"], bool(srow["has_audio"]), part)
-                parts.append(part)
-            clip["raw"] = work / f"clip{ci}_raw.mp4"
-            render.concat(parts, clip["raw"])
-            clip["duration"] = clip["secs"]
-            clip["frames"] = render.extract_frames(clip["raw"], 6, work / f"frames{ci}", clip["secs"])
+        clips, used_images, src_cache = [], set(), {}
+
+        def fetch(path, suffix_key):
+            if path not in src_cache:
+                local = work / "src" / f"{suffix_key}{Path(path).suffix.lower()}"
+                dropbox_src.download(dbx, path, local)
+                src_cache[path] = local
+            return src_cache[path]
+
+        # ---- Video Editor: main clip without pauses, then plan inserts
+        for ci, t in enumerate(talks, 1):
+            name = f"c{ci}"
+            src = fetch(t["path"], f"talk{t['id']}")
+            ranges = keep_ranges(json.loads(t["speech_json"]), t["duration"])
+            main_file, dur, junctions = render.build_main(src, ranges, t["width"], t["height"], work, name)
+            log.info("clip %d: %s  %.1fs -> %.1fs (%d cuts)", ci, Path(t["path"]).name, t["duration"], dur, len(junctions))
+            slots = planner.plan_slots(dur, junctions)
+            plan = planner.fill_slots(con, product, run_id, ci, slots, used_images)
+            inserts = []
+            for k, ins in enumerate(plan):
+                piece = work / f"{name}_ins{k}.mp4"
+                if ins["kind"] == "video":
+                    bsrc = fetch(ins["path"], f"broll{ins['source_id']}")
+                    render.cut_piece(bsrc, ins["start"], ins["start"] + (ins["end"] - ins["at"]),
+                                     ins["width"], ins["height"], piece, audio=False)
+                else:
+                    img = knowledge._cached(dbx, ins["path"], ins["content_hash"])
+                    render.photo_piece(img, ins["end"] - ins["at"], piece)
+                inserts.append({"file": piece, "at": ins["at"], "end": ins["end"], "kind": ins["kind"], "path": ins["path"]})
+            log.info("clip %d: %d inserts (%s)", ci, len(inserts), ", ".join(f"{i['kind']}@{i['at']:.1f}" for i in inserts))
+            clips.append({"no": ci, "talk": t, "main": main_file, "duration": dur, "inserts": inserts,
+                          "frames": render.extract_frames(main_file, 5, work / f"frames{ci}", dur),
+                          "transcript": transcribe.transcribe(main_file)})
         shutil.rmtree(work / "src", ignore_errors=True)
 
         # ---- Content Editor
-        duration = min(c["duration"] for c in clips)
         kb = (knowledge.blocks(dbx, kfiles.get(config.BRAND_KEY, []), "ข้อมูลแบรนด์ (ใช้กับทุกสินค้า)")
               + knowledge.blocks(dbx, kfiles.get(product, []), f"ข้อมูลสินค้า: {product}"))
-        plans = content_editor.write_content(product, clips, duration, kb)
+        plans = content_editor.write_content(product, clips, kb)
 
-        # ---- Video Editor: put the text on
-        for ci, (clip, plan) in enumerate(zip(clips, plans), 1):
-            ass = work / f"clip{ci}.ass"
-            render.build_ass(plan, clip["duration"], ass)
-            clip["final"] = work / f"{today}_{product}_{ci}.mp4"
-            render.burn_text(clip["raw"], ass, clip["final"])
+        # ---- Video Editor: inserts + text in one pass
+        for clip, plan in zip(clips, plans):
+            name = f"c{clip['no']}"
+            layers = text_layers(plan, clip["duration"], work, name)
+            clip["final"] = work / f"{today}_{product}_{clip['no']}.mp4"
+            render.compose(clip["main"], clip["inserts"], layers, clip["final"])
             clip["plan"] = plan
 
         # ---- keep a copy for review
         if config.DROPBOX_OUTPUT_PATH:
             folder = f"{config.DROPBOX_OUTPUT_PATH.rstrip('/')}/{today}_{product}"
             notes = []
-            for ci, clip in enumerate(clips, 1):
+            for clip in clips:
                 dropbox_src.upload(dbx, clip["final"], f"{folder}/{clip['final'].name}")
-                notes.append(f"คลิป {ci} ({clip['plan'].get('angle', '')})\n{clip['plan'].get('caption', '')}\n")
-            (work / "captions.txt").write_text("\n".join(notes), encoding="utf-8")
+                said = " ".join(t for _, _, t in clip["transcript"])
+                notes.append(f"คลิป {clip['no']}  ({Path(clip['talk']['path']).name}, {clip['duration']:.0f} วิ)\n"
+                             f"แคปชั่น:\n{clip['plan'].get('caption', '')}\n\nคำพูด (ถอดเสียง): {said}\n")
+            (work / "captions.txt").write_text("\n-----\n".join(notes), encoding="utf-8")
             dropbox_src.upload(dbx, work / "captions.txt", f"{folder}/captions.txt")
 
         # ---- Publisher
         ok = 0
-        for ci, clip in enumerate(clips, 1):
-            channel = config.BUFFER_CHANNEL_IDS[ci - 1] if config.BUFFER_CHANNEL_IDS else None
-            if config.DRY_RUN:
-                planner.mark(con, run_id, ci, "used")
+        for clip in clips:
+            ci = clip["no"]
+            if config.DRY_RUN:  # preview only: footage stays unused
+                planner.release(con, run_id, ci)
                 ok += 1
                 continue
+            channel = config.BUFFER_CHANNEL_IDS[ci - 1]
             try:
                 asset_id = buffer_pub.upload_video(clip["final"])
                 post_id = buffer_pub.create_post(channel, clip["plan"].get("caption", ""), asset_id, buffer_pub.due_time(ci - 1))
-                planner.mark(con, run_id, ci, "used")
+                planner.mark_used(con, run_id, ci)
                 con.execute("INSERT INTO posts(run_id, clip_no, channel_id, asset_id, buffer_post_id, caption, overlay_json, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                            (run_id, ci, channel, asset_id, post_id, clip["plan"].get("caption", ""), json.dumps(clip["plan"], ensure_ascii=False), now_iso()))
+                            (run_id, ci, channel, asset_id, post_id, clip["plan"].get("caption", ""),
+                             json.dumps(clip["plan"], ensure_ascii=False), now_iso()))
                 con.commit()
                 ok += 1
                 log.info("clip %d -> channel %s, post %s", ci, channel, post_id)
@@ -123,19 +173,18 @@ def main():
                 planner.release(con, run_id, ci)
 
         state = "done" if ok == len(clips) else ("partial" if ok else "failed")
-        con.execute("UPDATE runs SET status=?, note=? WHERE id=?", (state, f"{ok}/{len(clips)} clips posted", run_id))
+        if config.DRY_RUN:
+            state = "dryrun"
+        con.execute("UPDATE runs SET status=?, note=? WHERE id=?", (state, f"{ok}/{len(clips)} clips", run_id))
         con.commit()
 
-        # ---- warn early when a product is about to run out
-        need = config.CLIP_SECONDS * config.CLIPS_PER_RUN
-        low = {p: s for p, s in planner.free_seconds_by_product(con).items() if s < need}
+        st = planner.stock(con)
+        low = [p for p, v in st.items() if v["talk"] < config.CLIPS_PER_RUN]
         if low and not config.DRY_RUN:
-            left = [p for p, s in planner.free_seconds_by_product(con).items() if s >= need]
-            buffer_pub.create_idea("⚠️ ฟุตเทจใกล้หมด",
-                                   "สินค้าที่ทำคลิปไม่ได้แล้ว: " + ", ".join(low) +
-                                   "\nสินค้าที่ยังทำได้: " + (", ".join(left) or "ไม่มี — เติมคลิปด่วน"))
+            buffer_pub.create_idea("⚠️ คลิปพูดใกล้หมด",
+                                   "สินค้าที่เหลือคลิปพูดไม่ถึง 3: " + ", ".join(f"{p} ({st[p]['talk']})" for p in low))
         report.publish(con, dbx)
-        if state == "done":
+        if state in ("done", "dryrun"):
             shutil.rmtree(work, ignore_errors=True)
         return 0 if ok else 1
     except Exception as e:

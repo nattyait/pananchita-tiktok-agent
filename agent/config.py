@@ -12,7 +12,8 @@ def env(key, default=None, required=False):
 
 # --- storage ---------------------------------------------------------------
 DATA_DIR = Path(env("DATA_DIR", "/data"))
-DB_PATH = DATA_DIR / "agent.db"
+# v2 ledger (talking-clip format). The old agent.db from the first format is ignored.
+DB_PATH = DATA_DIR / "agent_v2.db"
 WORK_DIR = DATA_DIR / "work"
 
 # --- Dropbox (footage source) ---------------------------------------------
@@ -41,14 +42,35 @@ MAX_KNOWLEDGE_IMAGES = int(env("MAX_KNOWLEDGE_IMAGES", "12"))
 MAX_KNOWLEDGE_TEXT_CHARS = int(env("MAX_KNOWLEDGE_TEXT_CHARS", "60000"))
 
 # --- clip settings ---------------------------------------------------------
-CLIP_SECONDS = float(env("CLIP_SECONDS", "30"))
+# Each clip = one talking video (main), kept whole with the pauses removed,
+# plus short inserts of non-talking footage / product photos laid over it.
 CLIPS_PER_RUN = int(env("CLIPS_PER_RUN", "3"))
+PRODUCT_ONLY = env("PRODUCT_ONLY", "")             # force one product (e.g. Glownex)
+MAX_CLIP_SECONDS = float(env("MAX_CLIP_SECONDS", "90"))
+# speech detection
+TALK_MIN_SPEECH_SECONDS = float(env("TALK_MIN_SPEECH_SECONDS", "4"))
+TALK_MIN_SPEECH_RATIO = float(env("TALK_MIN_SPEECH_RATIO", "0.30"))
+GAP_KEEP_SECONDS = float(env("GAP_KEEP_SECONDS", "0.25"))   # pauses shorter than this stay
+SPEECH_PAD_SECONDS = float(env("SPEECH_PAD_SECONDS", "0.10"))
+# inserts (B-roll)
+BROLL_RATIO = float(env("BROLL_RATIO", "0.30"))      # max share of the clip covered by inserts
+BROLL_MIN = float(env("BROLL_MIN_SECONDS", "1.8"))
+BROLL_MAX = float(env("BROLL_MAX_SECONDS", "2.8"))
+BROLL_GAP = float(env("BROLL_GAP_SECONDS", "3.0"))   # face time between inserts
+IMAGE_DIR_NAME = env("IMAGE_DIR_NAME", "รูป")
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
 SEG_MIN = float(env("SEG_MIN_SECONDS", "1.5"))
 SEG_MAX = float(env("SEG_MAX_SECONDS", "5"))
 SCENE_THRESHOLD = float(env("SCENE_THRESHOLD", "0.30"))
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
+# transcript (helps Claude match on-screen text to what is said)
+WHISPER_MODEL = env("WHISPER_MODEL", "small")
+# text on the clip
 FONTS_DIR = Path(env("FONTS_DIR", str(Path(__file__).resolve().parent.parent / "fonts")))
-FONT_NAME = env("FONT_NAME", "Kanit")
+FONT_HEADLINE = env("FONT_HEADLINE", "Prompt-ExtraBold.ttf")
+FONT_BODY = env("FONT_BODY", "Prompt-SemiBold.ttf")
+ACCENT_COLOR = env("ACCENT_COLOR", "#FFE14D")      # *highlighted* words in the hook
+CTA_COLOR = env("CTA_COLOR", "#FF3E7F")
 
 # --- Claude (Content Editor) ----------------------------------------------
 ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY")

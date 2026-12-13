@@ -1,6 +1,8 @@
-"""Video Editor: cut segments, join them into a 9:16 clip, burn Thai text on top."""
+"""Video Editor: build the main talking clip, cut inserts, lay inserts + text over it."""
 import subprocess
 from pathlib import Path
+
+from PIL import Image, ImageFilter, ImageOps
 
 from . import config
 
@@ -11,28 +13,30 @@ def ff(args):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
 
 
-def cut_segment(src: Path, start: float, end: float, src_w: int, src_h: int, has_audio: bool, out: Path):
-    dur = end - start
+def _video_filter(src_w, src_h):
     portrait = src_h and src_w and (src_w / src_h) < 0.8
     if portrait:
-        vf = (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
-              f"fps={FPS},setsar=1,format=yuv420p[v]")
-    else:  # landscape/square: fit inside with a blurred copy behind
-        vf = (f"[0:v]fps={FPS},split[a][b];"
-              f"[a]scale={W//4}:{H//4}:force_original_aspect_ratio=increase,crop={W//4}:{H//4},boxblur=10,scale={W}:{H}[bg];"
-              f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
-              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]")
-    fade = min(0.06, dur / 4)
+        return (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+                f"fps={FPS},setsar=1,format=yuv420p[v]")
+    return (f"[0:v]fps={FPS},split[a][b];"
+            f"[a]scale={W//4}:{H//4}:force_original_aspect_ratio=increase,crop={W//4}:{H//4},boxblur=10,scale={W}:{H}[bg];"
+            f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]")
+
+
+ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-r", str(FPS)]
+
+
+def cut_piece(src: Path, start: float, end: float, src_w: int, src_h: int, out: Path, audio=True, fade=0.02):
+    dur = end - start
     args = ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(src)]
-    if has_audio:
-        af = f"[0:a]aresample=44100,aformat=channel_layouts=stereo,afade=t=in:d={fade},afade=t=out:st={dur - fade:.3f}:d={fade}[a]"
-    else:
-        args += ["-f", "lavfi", "-t", f"{dur:.3f}", "-i", "anullsrc=r=44100:cl=stereo"]
-        af = "[1:a]anull[a]"
-    args += ["-filter_complex", f"{vf};{af}", "-map", "[v]", "-map", "[a]",
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", str(FPS),
-             "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2", str(out)]
-    ff(args)
+    fc = _video_filter(src_w, src_h)
+    maps = ["-map", "[v]"]
+    if audio:
+        fade = min(fade, dur / 4)
+        fc += f";[0:a]aresample=44100,aformat=channel_layouts=stereo,afade=t=in:d={fade},afade=t=out:st={dur - fade:.3f}:d={fade}[a]"
+        maps += ["-map", "[a]", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2"]
+    ff(args + ["-filter_complex", fc, *maps, *ENC, str(out)])
 
 
 def concat(parts: list[Path], out: Path):
@@ -40,6 +44,28 @@ def concat(parts: list[Path], out: Path):
     lst.write_text("".join(f"file '{p.resolve()}'\n" for p in parts))
     ff(["-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(out)])
     lst.unlink(missing_ok=True)
+
+
+def duration_of(path: Path) -> float:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                         capture_output=True, text=True, check=True).stdout
+    return float(out.strip())
+
+
+def build_main(src: Path, ranges, src_w, src_h, work: Path, name: str):
+    """Join the speech ranges of one talking video. Returns (path, duration, junction times)."""
+    parts, junctions, t = [], [], 0.0
+    for i, (s, e) in enumerate(ranges):
+        p = work / f"{name}_m{i:03d}.mp4"
+        cut_piece(src, s, e, src_w, src_h, p, audio=True)
+        parts.append(p)
+        t += duration_of(p)
+        junctions.append(round(t, 3))
+    out = work / f"{name}_main.mp4"
+    concat(parts, out)
+    for p in parts:
+        p.unlink(missing_ok=True)
+    return out, duration_of(out), junctions[:-1]
 
 
 def extract_frames(video: Path, n: int, out_dir: Path, duration: float):
@@ -53,56 +79,56 @@ def extract_frames(video: Path, n: int, out_dir: Path, duration: float):
     return frames
 
 
-# ---------------------------------------------------------------- overlay --
+# ------------------------------------------------------------------ photos --
 
-def _ass_time(t):
-    t = max(0.0, t)
-    h, rem = divmod(t, 3600)
-    m, s = divmod(rem, 60)
-    return f"{int(h)}:{int(m):02d}:{s:05.2f}"
-
-
-def _ass_text(text):
-    text = (text or "").replace("\\", "").replace("{", "(").replace("}", ")").strip()
-    return "\\N".join(part.strip() for part in text.split("|") if part.strip())
-
-
-def build_ass(plan: dict, duration: float, out: Path):
-    """plan = {hook, points:[{text,start,end}], cta}"""
-    font = config.FONT_NAME
-    header = f"""[Script Info]
-ScriptType: v4.00+
-PlayResX: {W}
-PlayResY: {H}
-WrapStyle: 2
-ScaledBorderAndShadow: yes
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Hook,{font},112,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,8,3,8,60,60,300,1
-Style: Point,{font},84,&H00000000,&H00000000,&H0000E5FF,&H00000000,-1,0,0,0,100,100,0,0,3,20,0,2,80,80,820,1
-Style: Cta,{font},80,&H00FFFFFF,&H00FFFFFF,&H004B2BFF,&H00000000,-1,0,0,0,100,100,0,0,3,20,0,2,80,80,640,1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-"""
-    lines = []
-    hook_end = min(3.5, duration)
-    if plan.get("hook"):
-        lines.append((0.0, hook_end, "Hook", "{\\fad(150,200)}" + _ass_text(plan["hook"])))
-    cta_start = max(hook_end, duration - 4.0)
-    for p in plan.get("points", []):
-        s = max(hook_end, float(p.get("start", hook_end)))
-        e = min(cta_start, float(p.get("end", s + 4)))
-        if e - s >= 1.0 and p.get("text"):
-            lines.append((s, e, "Point", "{\\fad(120,120)}" + _ass_text(p["text"])))
-    if plan.get("cta"):
-        lines.append((cta_start, duration, "Cta", "{\\fad(150,0)}" + _ass_text(plan["cta"])))
-    body = "".join(f"Dialogue: 0,{_ass_time(s)},{_ass_time(e)},{st},,0,0,0,,{tx}\n" for s, e, st, tx in lines)
-    out.write_text(header + body, encoding="utf-8")
+def photo_piece(img_path: Path, dur: float, out: Path):
+    """Product photo as a short video: blurred backdrop + whole photo, slow zoom."""
+    try:
+        import pillow_heif
+        pillow_heif.register_heif_opener()
+    except ImportError:
+        pass
+    im = ImageOps.exif_transpose(Image.open(img_path)).convert("RGB")
+    bg = ImageOps.fit(im, (W, H)).filter(ImageFilter.GaussianBlur(40))
+    bg = Image.blend(bg, Image.new("RGB", (W, H), (0, 0, 0)), 0.25)
+    fg = im.copy()
+    fg.thumbnail((W - 80, H - 360))
+    bg.paste(fg, ((W - fg.width) // 2, (H - fg.height) // 2))
+    still = out.with_suffix(".jpg")
+    bg.save(still, quality=92)
+    frames = int(round(dur * FPS))
+    ff(["-loop", "1", "-i", str(still), "-t", f"{dur:.3f}",
+        "-vf", f"scale={int(W*1.1)}:{int(H*1.1)},zoompan=z='min(1+0.0015*on,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+               f":d={frames}:s={W}x{H}:fps={FPS},format=yuv420p",
+        "-an", *ENC, str(out)])
+    still.unlink(missing_ok=True)
 
 
-def burn_text(raw: Path, ass: Path, out: Path):
-    vf = f"subtitles='{ass}':fontsdir='{config.FONTS_DIR}'"
-    ff(["-i", str(raw), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-        "-c:a", "copy", "-movflags", "+faststart", str(out)])
+# ----------------------------------------------------------------- compose --
+
+def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path):
+    """inserts: [{"file", "at", "end"}] video pieces laid over the main picture (main audio keeps playing)
+    texts:   [{"png", "at", "end"}] full-frame transparent PNGs."""
+    args = ["-i", str(main)]
+    fc, cur, n = [], "[0:v]", 1
+    fade = 0.12
+    for k, ins in enumerate(inserts):
+        dur = ins["end"] - ins["at"]
+        args += ["-i", str(ins["file"])]
+        fc.append(f"[{n}:v]format=yuva420p,trim=0:{dur:.3f},fade=t=in:st=0:d={fade}:alpha=1,"
+                  f"fade=t=out:st={dur - fade:.3f}:d={fade}:alpha=1,setpts=PTS-STARTPTS+{ins['at']:.3f}/TB[i{k}]")
+        fc.append(f"{cur}[i{k}]overlay=eof_action=pass:enable='between(t,{ins['at']:.3f},{ins['end']:.3f})'[v{n}]")
+        cur, n = f"[v{n}]", n + 1
+    for k, tx in enumerate(texts):
+        dur = tx["end"] - tx["at"]
+        args += ["-loop", "1", "-t", f"{dur:.3f}", "-i", str(tx["png"])]
+        fc.append(f"[{n}:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1,fade=t=out:st={max(0, dur - 0.18):.3f}:d=0.18:alpha=1,"
+                  f"setpts=PTS-STARTPTS+{tx['at']:.3f}/TB[t{k}]")
+        fc.append(f"{cur}[t{k}]overlay=eof_action=pass:enable='between(t,{tx['at']:.3f},{tx['end']:.3f})'[v{n}]")
+        cur, n = f"[v{n}]", n + 1
+    if not fc:
+        ff(["-i", str(main), "-c", "copy", "-movflags", "+faststart", str(out)])
+        return
+    fc.append(f"{cur}format=yuv420p[vout]")
+    ff(args + ["-filter_complex", ";".join(fc), "-map", "[vout]", "-map", "0:a?", *ENC,
+               "-c:a", "copy", "-movflags", "+faststart", str(out)])

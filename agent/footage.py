@@ -57,3 +57,53 @@ def segments_for(duration: float, cuts: list[float]):
             if e - s >= config.SEG_MIN:
                 out.append((round(s, 3), round(e, 3)))
     return out
+
+
+# ------------------------------------------------------------------ speech --
+
+def decode_audio(path: Path, sr=16000):
+    """Mono float32 samples via ffmpeg (no PyAV needed). None if there is no audio."""
+    import numpy as np
+    proc = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(path), "-vn", "-ac", "1",
+                           "-ar", str(sr), "-f", "f32le", "-"], capture_output=True)
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+
+def speech_ranges(path: Path):
+    """Seconds where someone is speaking, via the Silero VAD bundled with faster-whisper."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    audio = decode_audio(path)
+    sr = 16000
+    if audio is None or len(audio) < sr // 2:
+        return []
+    opts = VadOptions(threshold=0.5, min_speech_duration_ms=250,
+                      min_silence_duration_ms=int(config.GAP_KEEP_SECONDS * 1000), speech_pad_ms=0)
+    return [(round(t["start"] / sr, 3), round(t["end"] / sr, 3)) for t in get_speech_timestamps(audio, opts)]
+
+
+def classify(duration: float, speech: list) -> str:
+    secs = sum(e - s for s, e in speech)
+    if secs >= config.TALK_MIN_SPEECH_SECONDS and secs >= config.TALK_MIN_SPEECH_RATIO * max(duration, 0.1):
+        return "talk"
+    return "broll"
+
+
+def keep_ranges(speech: list, duration: float):
+    """Speech with a little padding; pauses longer than GAP_KEEP_SECONDS are dropped."""
+    pad = config.SPEECH_PAD_SECONDS
+    out = []
+    for s, e in speech:
+        s, e = max(0.0, s - pad), min(duration, e + pad)
+        if out and s - out[-1][1] <= config.GAP_KEEP_SECONDS:
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    # cap the total length at MAX_CLIP_SECONDS, cutting only between sentences
+    total, capped = 0.0, []
+    for s, e in out:
+        if total + (e - s) > config.MAX_CLIP_SECONDS and capped:
+            break
+        capped.append((round(s, 3), round(e, 3)))
+        total += e - s
+    return capped

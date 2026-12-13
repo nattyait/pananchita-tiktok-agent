@@ -43,14 +43,16 @@ def _explain_not_found(dbx, root):
 def scan(dbx):
     """Walk the root folder(s).
 
-    Returns (videos, knowledge):
+    Returns (videos, knowledge, images):
       videos    = [(path_display, product, content_hash)]
       knowledge = {product | BRAND_KEY: [(path_display, content_hash)]}
+      images    = [(path_display, product, content_hash)]   # photos to insert into clips
+                  (directly in <product>/ or in <product>/รูป/)
     The product is the first folder under the root: <root>/<product>/.../clip.mov
     Ignored: files lying directly in the root, and anything inside a folder whose
     name starts with "_" or "." (except the brand knowledge folder).
     """
-    videos, knowledge = [], {}
+    videos, knowledge, images = [], {}, []
     for root in config.DROPBOX_ROOTS:
         try:
             res = dbx.files_list_folder(root, recursive=True)
@@ -77,10 +79,13 @@ def scan(dbx):
                     knowledge.setdefault(product, []).append((e.path_display, e.content_hash))
                 elif e.name.lower().endswith(config.VIDEO_EXTS):
                     videos.append((e.path_display, product, e.content_hash))
+                elif e.name.lower().endswith(config.IMAGE_EXTS) and (
+                        len(rel.parts) == 2 or (len(rel.parts) == 3 and rel.parts[1] == config.IMAGE_DIR_NAME)):
+                    images.append((e.path_display, product, e.content_hash))
             if not res.has_more:
                 break
             res = dbx.files_list_folder_continue(res.cursor)
-    return videos, knowledge
+    return videos, knowledge, images
 
 
 def read_text(dbx, path) -> str:

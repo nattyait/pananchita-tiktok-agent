@@ -1,5 +1,6 @@
-"""Index new footage, pick today's product and share unused segments across clips."""
+"""Index footage, pick today's product, choose main talking clips and inserts."""
 import hashlib
+import json
 import logging
 import random
 
@@ -9,13 +10,27 @@ from .db import now_iso
 log = logging.getLogger("planner")
 
 
+def _tmp_name(path):
+    return f"src_{hashlib.md5(path.encode()).hexdigest()}{path[path.rfind('.'):]}"
+
+
 def sync_index(con, dbx):
-    """Add new/changed videos from Dropbox to the ledger (downloads each new file once)."""
-    videos, knowledge = dropbox_src.scan(dbx)
-    for product in {v[1] for v in videos}:
-        con.execute("INSERT OR IGNORE INTO products(name, first_seen) VALUES (?,?)", (product, now_iso()))
+    """Add new/changed videos and photos from Dropbox to the ledger. Returns knowledge files."""
+    videos, knowledge, images = dropbox_src.scan(dbx)
+
+    # ---- photos
+    seen_img = set()
+    for path, product, chash in images:
+        seen_img.add(path)
+        con.execute("""INSERT INTO images(path, product, content_hash) VALUES (?,?,?)
+                       ON CONFLICT(path) DO UPDATE SET product=excluded.product, content_hash=excluded.content_hash, missing=0""",
+                    (path, product, chash))
+    for row in con.execute("SELECT id, path FROM images WHERE missing=0").fetchall():
+        if row["path"] not in seen_img:
+            con.execute("UPDATE images SET missing=1 WHERE id=?", (row["id"],))
     con.commit()
 
+    # ---- videos
     seen = set()
     for path, product, chash in videos:
         seen.add(path)
@@ -23,27 +38,32 @@ def sync_index(con, dbx):
         if row and row["content_hash"] == chash:
             con.execute("UPDATE sources SET missing=0, product=? WHERE id=?", (product, row["id"]))
             continue
-        if row:  # file was replaced: forget its unused segments, keep the used history
+        if row:  # replaced file: forget its unused pieces, keep the used history
             con.execute("DELETE FROM segments WHERE source_id=? AND status='free'", (row["id"],))
         log.info("indexing %s", path)
-        local = config.WORK_DIR / "index" / f"src_{hashlib.md5(path.encode()).hexdigest()}{path[path.rfind('.'):]}"
+        local = config.WORK_DIR / "index" / _tmp_name(path)
         try:
             dropbox_src.download(dbx, path, local)
             info = footage.probe(local)
-            segs = footage.segments_for(info["duration"], footage.scene_cuts(local))
+            speech = footage.speech_ranges(local) if info["has_audio"] else []
+            kind = footage.classify(info["duration"], speech)
+            segs = [] if kind == "talk" else footage.segments_for(info["duration"], footage.scene_cuts(local))
         finally:
             local.unlink(missing_ok=True)
+        vals = (product, chash, info["duration"], info["width"], info["height"], int(info["has_audio"]),
+                kind, json.dumps(speech), sum(e - s for s, e in speech), now_iso())
         if row:
             sid = row["id"]
-            con.execute("UPDATE sources SET product=?, content_hash=?, duration=?, width=?, height=?, has_audio=?, indexed_at=?, missing=0 WHERE id=?",
-                        (product, chash, info["duration"], info["width"], info["height"], int(info["has_audio"]), now_iso(), sid))
+            con.execute("""UPDATE sources SET product=?, content_hash=?, duration=?, width=?, height=?, has_audio=?,
+                           kind=?, speech_json=?, speech_secs=?, indexed_at=?, missing=0, status='free' WHERE id=?""", vals + (sid,))
         else:
-            sid = con.execute("INSERT INTO sources(path, product, content_hash, duration, width, height, has_audio, indexed_at) VALUES (?,?,?,?,?,?,?,?)",
-                              (path, product, chash, info["duration"], info["width"], info["height"], int(info["has_audio"]), now_iso())).lastrowid
+            sid = con.execute("""INSERT INTO sources(product, content_hash, duration, width, height, has_audio,
+                                 kind, speech_json, speech_secs, indexed_at, path) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                              vals + (path,)).lastrowid
         con.executemany("INSERT INTO segments(source_id, start, end) VALUES (?,?,?)", [(sid, s, e) for s, e in segs])
         con.commit()
-        log.info("  %s: %.1fs, %d segments", product, info["duration"], len(segs))
-    # Files that disappeared from Dropbox can no longer be used.
+        log.info("  %s: %s %.1fs (speech %.1fs), %d insert pieces", product, kind, info["duration"],
+                 sum(e - s for s, e in speech), len(segs))
     for row in con.execute("SELECT id, path FROM sources WHERE missing=0").fetchall():
         if row["path"] not in seen:
             con.execute("UPDATE sources SET missing=1 WHERE id=?", (row["id"],))
@@ -51,82 +71,130 @@ def sync_index(con, dbx):
     return knowledge
 
 
-def free_seconds_by_product(con):
-    rows = con.execute("""
-        SELECT s.product, SUM(g.end - g.start) AS secs, COUNT(*) AS n
-        FROM segments g JOIN sources s ON s.id = g.source_id
-        WHERE g.status='free' AND s.missing=0
-        GROUP BY s.product""").fetchall()
-    return {r["product"]: r["secs"] or 0 for r in rows}
+# ------------------------------------------------------------------ choose --
+
+def free_talks(con, product=None):
+    q = "SELECT * FROM sources WHERE kind='talk' AND status='free' AND missing=0"
+    args = ()
+    if product:
+        q += " AND product=?"
+        args = (product,)
+    return con.execute(q + " ORDER BY path", args).fetchall()
+
+
+def stock(con):
+    """{product: {"talk": n_free_talk_clips, "broll": free_insert_seconds, "images": n}}"""
+    out = {}
+    for r in con.execute("SELECT product, COUNT(*) n FROM sources WHERE kind='talk' AND status='free' AND missing=0 GROUP BY product"):
+        out.setdefault(r["product"], {"talk": 0, "broll": 0.0, "images": 0})["talk"] = r["n"]
+    for r in con.execute("""SELECT s.product, SUM(g.end-g.start) secs FROM segments g JOIN sources s ON s.id=g.source_id
+                            WHERE g.status='free' AND s.missing=0 GROUP BY s.product"""):
+        out.setdefault(r["product"], {"talk": 0, "broll": 0.0, "images": 0})["broll"] = r["secs"] or 0
+    for r in con.execute("SELECT product, COUNT(*) n FROM images WHERE missing=0 GROUP BY product"):
+        out.setdefault(r["product"], {"talk": 0, "broll": 0.0, "images": 0})["images"] = r["n"]
+    return out
 
 
 def pick_product(con):
-    need = config.CLIP_SECONDS * config.CLIPS_PER_RUN
-    free = free_seconds_by_product(con)
-    candidates = [p for p, secs in free.items() if secs >= need]
-    if not candidates:
-        return None, free
+    st = stock(con)
+    if config.PRODUCT_ONLY:
+        p = config.PRODUCT_ONLY
+        return (p if st.get(p, {}).get("talk") else None), st
     last_used = {r["product"]: r["last"] for r in con.execute(
         "SELECT product, MAX(started_at) AS last FROM runs WHERE status IN ('done','partial') GROUP BY product")}
-    # Least recently used product first; never-used ones before all others; then most footage left.
-    candidates.sort(key=lambda p: (last_used.get(p) or "", -free[p]))
-    return candidates[0], free
+    full = [p for p, v in st.items() if v["talk"] >= config.CLIPS_PER_RUN]
+    pool = full or [p for p, v in st.items() if v["talk"] > 0]
+    if not pool:
+        return None, st
+    pool.sort(key=lambda p: (last_used.get(p) or "", -st[p]["talk"]))
+    return pool[0], st
 
 
-def allocate(con, product, run_id):
-    """Reserve segments for each clip. Consecutive segments come from different takes where possible."""
-    rows = con.execute("""
-        SELECT g.id, g.source_id, g.start, g.end, s.path
-        FROM segments g JOIN sources s ON s.id = g.source_id
-        WHERE g.status='free' AND s.missing=0 AND s.product=?""", (product,)).fetchall()
-    by_source = {}
-    for r in rows:
-        by_source.setdefault(r["source_id"], []).append(dict(r))
-    for lst in by_source.values():
-        random.shuffle(lst)
-    order = list(by_source)
-    random.shuffle(order)
-
-    clips = [{"segments": [], "secs": 0.0, "last_src": None} for _ in range(config.CLIPS_PER_RUN)]
-    turn = 0
-    while any(c["secs"] < config.CLIP_SECONDS for c in clips):
-        progressed = False
-        for ci, clip in enumerate(clips):
-            if clip["secs"] >= config.CLIP_SECONDS:
-                continue
-            # choose a source different from this clip's previous segment, rotating per clip
-            srcs = [s for s in order if by_source[s]]
-            if not srcs:
-                break
-            k = (turn + ci) % len(srcs)
-            pick = next((s for s in srcs[k:] + srcs[:k] if s != clip["last_src"]), srcs[k])
-            seg = by_source[pick].pop()
-            remaining = config.CLIP_SECONDS - clip["secs"]
-            length = seg["end"] - seg["start"]
-            if length > remaining:
-                cut = seg["start"] + remaining
-                # keep the leftover piece available for future clips if long enough
-                if seg["end"] - cut >= config.SEG_MIN:
-                    con.execute("INSERT INTO segments(source_id, start, end) VALUES (?,?,?)", (seg["source_id"], round(cut, 3), seg["end"]))
-                con.execute("UPDATE segments SET end=? WHERE id=?", (round(cut, 3), seg["id"]))
-                seg["end"] = round(cut, 3)
-            con.execute("UPDATE segments SET status='reserved', run_id=?, clip_no=? WHERE id=?", (run_id, ci + 1, seg["id"]))
-            clip["segments"].append(seg)
-            clip["secs"] += seg["end"] - seg["start"]
-            clip["last_src"] = pick
-            progressed = True
-        turn += 1
-        if not progressed:
-            break
+def reserve_talks(con, product, run_id):
+    talks = free_talks(con, product)[: config.CLIPS_PER_RUN]
+    for i, t in enumerate(talks, 1):
+        con.execute("UPDATE sources SET status='reserved', run_id=?, clip_no=? WHERE id=?", (run_id, i, t["id"]))
     con.commit()
-    return clips
+    return talks
 
 
-def mark(con, run_id, clip_no, status):
-    con.execute("UPDATE segments SET status=? WHERE run_id=? AND clip_no=? AND status='reserved'", (status, run_id, clip_no))
+# ----------------------------------------------------------------- inserts --
+
+def plan_slots(duration: float, junctions: list[float]):
+    """Where to lay inserts over the main clip (output timeline). Prefer the jump cuts."""
+    start_min, end_max = 2.5, duration - 3.0
+    budget = config.BROLL_RATIO * duration
+    cands = sorted({round(j, 2) for j in junctions if start_min <= j <= end_max - config.BROLL_MIN})
+    # add evenly spaced spots so long uncut stretches also get covered
+    t = start_min
+    while t <= end_max - config.BROLL_MIN:
+        if all(abs(t - c) > 2.0 for c in cands):
+            cands.append(round(t, 2))
+        t += 5.0
+    cands.sort()
+    slots, last_end, used = [], -99.0, 0.0
+    for c in cands:
+        if c - last_end < config.BROLL_GAP:
+            continue
+        length = round(random.uniform(config.BROLL_MIN, config.BROLL_MAX), 2)
+        length = min(length, end_max - c)
+        if length < config.BROLL_MIN or used + length > budget:
+            continue
+        slots.append((c, round(c + length, 2)))
+        last_end, used = c + length, used + length
+    return slots
+
+
+def fill_slots(con, product, run_id, clip_no, slots, used_images: set):
+    """Give each slot a free insert piece (video) or a photo. Alternates when both exist."""
+    pieces = con.execute("""
+        SELECT g.id, g.source_id, g.start, g.end, s.path, s.width, s.height
+        FROM segments g JOIN sources s ON s.id = g.source_id
+        WHERE g.status='free' AND s.missing=0 AND s.product=? ORDER BY RANDOM()""", (product,)).fetchall()
+    pieces = [dict(p) for p in pieces]
+    imgs = [dict(r) for r in con.execute(
+        "SELECT * FROM images WHERE product=? AND missing=0 ORDER BY use_count, RANDOM()", (product,)).fetchall()
+        if r["id"] not in used_images]
+    plan, last_src = [], None
+    for i, (s, e) in enumerate(slots):
+        need = e - s
+        want_image = bool(imgs) and (i % 2 == 1 or not pieces)
+        piece = None
+        if not want_image:
+            piece = next((p for p in pieces if p["end"] - p["start"] >= need - 0.01 and p["source_id"] != last_src), None) \
+                or next((p for p in pieces if p["end"] - p["start"] >= need - 0.01), None)
+        if piece:
+            pieces.remove(piece)
+            cut = round(piece["start"] + need, 3)
+            if piece["end"] - cut >= config.SEG_MIN:  # keep the rest for another day
+                con.execute("INSERT INTO segments(source_id, start, end) VALUES (?,?,?)", (piece["source_id"], cut, piece["end"]))
+            con.execute("UPDATE segments SET end=?, status='reserved', run_id=?, clip_no=? WHERE id=?",
+                        (cut, run_id, clip_no, piece["id"]))
+            plan.append({"kind": "video", "at": s, "end": e, "path": piece["path"], "source_id": piece["source_id"],
+                         "start": piece["start"], "width": piece["width"], "height": piece["height"]})
+            last_src = piece["source_id"]
+        elif imgs:
+            img = imgs.pop(0)
+            used_images.add(img["id"])
+            con.execute("INSERT INTO image_uses(image_id, run_id, clip_no, at) VALUES (?,?,?,?)", (img["id"], run_id, clip_no, s))
+            plan.append({"kind": "image", "at": s, "end": e, "path": img["path"], "image_id": img["id"],
+                         "content_hash": img["content_hash"]})
+    con.commit()
+    return plan
+
+
+# ------------------------------------------------------------------ commit --
+
+def mark_used(con, run_id, clip_no):
+    con.execute("UPDATE sources SET status='used' WHERE run_id=? AND clip_no=? AND status='reserved'", (run_id, clip_no))
+    con.execute("UPDATE segments SET status='used' WHERE run_id=? AND clip_no=? AND status='reserved'", (run_id, clip_no))
+    con.execute("""UPDATE images SET use_count = use_count + 1, last_run_id=?
+                   WHERE id IN (SELECT image_id FROM image_uses WHERE run_id=? AND clip_no=?)""", (run_id, run_id, clip_no))
     con.commit()
 
 
 def release(con, run_id, clip_no):
+    con.execute("UPDATE sources SET status='free', run_id=NULL, clip_no=NULL WHERE run_id=? AND clip_no=? AND status='reserved'", (run_id, clip_no))
     con.execute("UPDATE segments SET status='free', run_id=NULL, clip_no=NULL WHERE run_id=? AND clip_no=? AND status='reserved'", (run_id, clip_no))
+    con.execute("DELETE FROM image_uses WHERE run_id=? AND clip_no=?", (run_id, clip_no))
     con.commit()

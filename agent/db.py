@@ -1,4 +1,11 @@
-"""SQLite ledger: which footage exists and which seconds were already used."""
+"""SQLite ledger (v2): which footage exists and what was already used.
+
+sources  – every video in Dropbox. kind = talk (main clip, used whole, once)
+           or broll (no speech; cut into short segments, each used once).
+segments – pieces of broll sources.
+images   – product photos that can be inserted (may repeat on later days,
+           never twice in the same run).
+"""
 import sqlite3
 from datetime import datetime, timezone
 
@@ -7,12 +14,18 @@ from . import config
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sources (
     id INTEGER PRIMARY KEY,
-    path TEXT UNIQUE NOT NULL,          -- Dropbox path (display)
-    product TEXT NOT NULL,              -- sub-folder name
+    path TEXT UNIQUE NOT NULL,
+    product TEXT NOT NULL,
     content_hash TEXT,
     duration REAL,
     width INTEGER, height INTEGER,
     has_audio INTEGER,
+    kind TEXT,                     -- talk | broll
+    speech_json TEXT,              -- [[start, end], ...] seconds of speech
+    speech_secs REAL,
+    status TEXT DEFAULT 'free',    -- talk only: free | reserved | used
+    run_id INTEGER,
+    clip_no INTEGER,
     indexed_at TEXT,
     missing INTEGER DEFAULT 0
 );
@@ -21,24 +34,30 @@ CREATE TABLE IF NOT EXISTS segments (
     source_id INTEGER NOT NULL REFERENCES sources(id),
     start REAL NOT NULL,
     end REAL NOT NULL,
-    status TEXT NOT NULL DEFAULT 'free',  -- free | reserved | used
+    status TEXT NOT NULL DEFAULT 'free',
     run_id INTEGER,
     clip_no INTEGER
 );
 CREATE INDEX IF NOT EXISTS seg_status ON segments(status, source_id);
+CREATE TABLE IF NOT EXISTS images (
+    id INTEGER PRIMARY KEY,
+    path TEXT UNIQUE NOT NULL,
+    product TEXT NOT NULL,
+    content_hash TEXT,
+    use_count INTEGER DEFAULT 0,
+    last_run_id INTEGER,
+    missing INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS image_uses (
+    image_id INTEGER, run_id INTEGER, clip_no INTEGER, at REAL
+);
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY,
     run_date TEXT,
     started_at TEXT,
     product TEXT,
-    status TEXT,                         -- running | done | partial | exhausted | failed
+    status TEXT,
     note TEXT
-);
-CREATE TABLE IF NOT EXISTS products (
-    name TEXT PRIMARY KEY,               -- folder name in Dropbox
-    notes TEXT,                          -- from <product>/ข้อมูลสินค้า.txt
-    info_hash TEXT,
-    first_seen TEXT
 );
 CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY,

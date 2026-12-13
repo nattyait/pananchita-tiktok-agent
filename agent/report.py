@@ -1,7 +1,7 @@
 """Write the ledger back to Dropbox as files a person can open.
 
-  <root>/_บันทึกการใช้คลิป.csv   every piece of footage that went into a clip
-  <root>/_ฟุตเทจคงเหลือ.txt      per product and per file: used / left
+  <root>/_บันทึกการใช้คลิป.csv   every file / piece / photo that went into a clip
+  <root>/_ฟุตเทจคงเหลือ.txt      per product and per file: used or still free
 """
 import csv
 import io
@@ -15,62 +15,74 @@ from . import config, dropbox_src
 log = logging.getLogger("report")
 
 
-def _channel_names():
-    names = [n.strip() for n in config.BUFFER_CHANNEL_NAMES]
-    return {cid: (names[i] if i < len(names) else cid) for i, cid in enumerate(config.BUFFER_CHANNEL_IDS)}
+def _channel(con, run_id, clip_no):
+    row = con.execute("SELECT channel_id FROM posts WHERE run_id=? AND clip_no=?", (run_id, clip_no)).fetchone()
+    if not row:
+        return "ทดลอง (ไม่ได้โพสต์)" if config.DRY_RUN else ""
+    names = dict(zip(config.BUFFER_CHANNEL_IDS, config.BUFFER_CHANNEL_NAMES))
+    return names.get(row["channel_id"], row["channel_id"])
 
 
 def usage_csv(con) -> str:
-    chan = _channel_names()
-    rows = con.execute("""
-        SELECT r.run_date, s.product, s.path, g.start, g.end, g.clip_no, g.status, r.status AS run_status,
-               (SELECT p.channel_id FROM posts p WHERE p.run_id = g.run_id AND p.clip_no = g.clip_no) AS channel
-        FROM segments g JOIN sources s ON s.id = g.source_id JOIN runs r ON r.id = g.run_id
-        WHERE g.status = 'used'
-        ORDER BY r.id DESC, g.clip_no, g.id""").fetchall()
+    rows = []
+    for r in con.execute("""SELECT r.run_date, r.id run_id, s.clip_no, s.product, s.path, s.duration
+                            FROM sources s JOIN runs r ON r.id=s.run_id WHERE s.kind='talk' AND s.status='used'"""):
+        rows.append((r["run_date"], r["run_id"], r["clip_no"], r["product"], "คลิปพูด (คลิปหลัก)",
+                     PurePosixPath(r["path"]).name, "ทั้งไฟล์", r))
+    for r in con.execute("""SELECT r.run_date, r.id run_id, g.clip_no, s.product, s.path, g.start, g.end
+                            FROM segments g JOIN sources s ON s.id=g.source_id JOIN runs r ON r.id=g.run_id
+                            WHERE g.status='used'"""):
+        rows.append((r["run_date"], r["run_id"], r["clip_no"], r["product"], "ฟุตเทจแทรก",
+                     PurePosixPath(r["path"]).name, f"{r['start']:.1f}-{r['end']:.1f} วิ", r))
+    for r in con.execute("""SELECT r.run_date, r.id run_id, u.clip_no, i.product, i.path
+                            FROM image_uses u JOIN images i ON i.id=u.image_id JOIN runs r ON r.id=u.run_id
+                            WHERE r.status IN ('done','partial')"""):
+        rows.append((r["run_date"], r["run_id"], r["clip_no"], r["product"], "รูปแทรก",
+                     PurePosixPath(r["path"]).name, "", r))
+    rows.sort(key=lambda x: (-x[1], x[2], x[4]))
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["วันที่", "สินค้า", "ไฟล์", "เริ่ม (วินาที)", "จบ (วินาที)", "ความยาว", "คลิปที่", "ช่อง TikTok"])
-    for r in rows:
-        w.writerow([r["run_date"], r["product"], PurePosixPath(r["path"]).name, f"{r['start']:.1f}", f"{r['end']:.1f}",
-                    f"{r['end'] - r['start']:.1f}", r["clip_no"],
-                    chan.get(r["channel"], r["channel"] or ("ทดลอง (ไม่ได้โพสต์)" if config.DRY_RUN else ""))])
-    return "﻿" + buf.getvalue()  # BOM so Excel/Numbers read Thai correctly
+    w.writerow(["วันที่", "สินค้า", "คลิปที่", "ช่อง TikTok", "ประเภท", "ไฟล์", "ช่วงที่ใช้"])
+    for date, run_id, clip_no, product, kind, name, span, _ in rows:
+        w.writerow([date, product, clip_no, _channel(con, run_id, clip_no), kind, name, span])
+    return "﻿" + buf.getvalue()
 
 
 def status_txt(con) -> str:
-    need = config.CLIP_SECONDS * config.CLIPS_PER_RUN
     now = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%Y-%m-%d %H:%M")
-    rows = con.execute("""
-        SELECT s.product, s.path, s.duration, s.missing,
-               COALESCE(SUM(CASE WHEN g.status='free' THEN g.end-g.start END), 0) AS free,
-               COALESCE(SUM(CASE WHEN g.status='used' THEN g.end-g.start END), 0) AS used
-        FROM sources s LEFT JOIN segments g ON g.source_id = s.id
-        GROUP BY s.id ORDER BY s.product, s.path""").fetchall()
-    last = {r["product"]: r["d"] for r in con.execute(
-        "SELECT product, MAX(run_date) AS d FROM runs WHERE status IN ('done','partial') GROUP BY product")}
     out = [f"ฟุตเทจคงเหลือ  (อัปเดต {now})",
-           f"ทำ 1 วัน ต้องใช้ฟุตเทจสินค้าเดียวกัน {need:.0f} วินาที ({config.CLIPS_PER_RUN} คลิป x {config.CLIP_SECONDS:.0f} วิ)", ""]
+           f"1 วันใช้คลิปพูด {config.CLIPS_PER_RUN} คลิปของสินค้าเดียวกัน (คลิปละ 1 ช่อง) + ฟุตเทจ/รูปแทรก", ""]
+    last = {r["product"]: r["d"] for r in con.execute(
+        "SELECT product, MAX(run_date) d FROM runs WHERE status IN ('done','partial') GROUP BY product")}
+    srcs = con.execute("""
+        SELECT s.*, COALESCE(SUM(CASE WHEN g.status='free' THEN g.end-g.start END),0) free_b,
+               COALESCE(SUM(CASE WHEN g.status='used' THEN g.end-g.start END),0) used_b
+        FROM sources s LEFT JOIN segments g ON g.source_id=s.id
+        WHERE s.missing=0 GROUP BY s.id ORDER BY s.product, s.kind DESC, s.path""").fetchall()
+    imgs = con.execute("SELECT product, COUNT(*) n, SUM(use_count) u FROM images WHERE missing=0 GROUP BY product").fetchall()
+    img_by = {r["product"]: r for r in imgs}
     products = {}
-    for r in rows:
-        if r["missing"]:
-            continue
+    for r in srcs:
         products.setdefault(r["product"], []).append(r)
+    for p in img_by:
+        products.setdefault(p, [])
     for product, files in products.items():
-        free = sum(f["free"] for f in files)
-        used = sum(f["used"] for f in files)
-        days = int(free // need)
-        flag = "  ⚠️ ไม่พอทำคลิปแล้ว เติมคลิปได้เลย" if days == 0 else ""
-        out.append(f"■ {product}: เหลือ {free:.0f} วิ (ทำได้อีก ~{days} วัน) ใช้ไปแล้ว {used:.0f} วิ"
-                   f" | ใช้ล่าสุด {last.get(product, '-')}{flag}")
+        talks = [f for f in files if f["kind"] == "talk"]
+        free_t = sum(1 for f in talks if f["status"] == "free")
+        free_b = sum(f["free_b"] for f in files if f["kind"] == "broll")
+        ir = img_by.get(product)
+        days = free_t // config.CLIPS_PER_RUN
+        flag = "  ⚠️ คลิปพูดไม่พอสำหรับ 3 ช่อง เติมได้เลย" if free_t < config.CLIPS_PER_RUN else ""
+        out.append(f"■ {product}: คลิปพูดเหลือ {free_t}/{len(talks)} (พอ ~{days} วัน) | ฟุตเทจแทรกเหลือ {free_b:.0f} วิ"
+                   f" | รูป {ir['n'] if ir else 0} รูป | ใช้ล่าสุด {last.get(product, '-')}{flag}")
         for f in files:
-            if f["used"] == 0:
-                state = "ยังไม่ใช้"
-            elif f["free"] < config.SEG_MIN:
-                state = "ใช้หมดแล้ว"
+            name = PurePosixPath(f["path"]).name
+            if f["kind"] == "talk":
+                state = {"free": "ยังไม่ใช้", "used": "ใช้แล้ว", "reserved": "กำลังใช้"}.get(f["status"], f["status"])
+                out.append(f"    [คลิปพูด]   {name:36s} {f['duration'] or 0:5.0f} วิ (พูด {f['speech_secs'] or 0:.0f} วิ)  {state}")
             else:
-                state = "ใช้ไปบางส่วน"
-            out.append(f"    {PurePosixPath(f['path']).name:40s} ยาว {f['duration'] or 0:5.0f} วิ  ใช้ {f['used']:4.0f}  เหลือ {f['free']:4.0f}  {state}")
+                state = "ยังไม่ใช้" if f["used_b"] == 0 else ("ใช้หมดแล้ว" if f["free_b"] < config.SEG_MIN else "ใช้ไปบางส่วน")
+                out.append(f"    [ฟุตเทจแทรก] {name:36s} {f['duration'] or 0:5.0f} วิ  ใช้ {f['used_b']:3.0f}  เหลือ {f['free_b']:3.0f}  {state}")
         out.append("")
     return "\n".join(out)
 
