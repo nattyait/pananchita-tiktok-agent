@@ -21,7 +21,8 @@ from .footage import keep_ranges
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 logging.getLogger("dropbox").setLevel(logging.WARNING)
-logging.getLogger("httpx").setLevel(logging.WARNING)
+for noisy in ("httpx", "httpx2", "huggingface_hub", "faster_whisper"):
+    logging.getLogger(noisy).setLevel(logging.WARNING)
 log = logging.getLogger("run")
 
 

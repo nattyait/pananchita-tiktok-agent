@@ -26,8 +26,38 @@ SYSTEM = """คุณคือ Content Editor ของแบรนด์ {brand
 - cta: ชวนกดตะกร้า สั้นๆ 1 บรรทัด ไม่เกิน 16 ตัวอักษร
 - caption: แคปชั่นโพสต์ 1-3 ประโยคสั้น + แฮชแท็ก 4-6 อัน (มี #ปนันชิตา) ยาวรวมไม่เกิน 300 ตัวอักษร
 
-ตอบเป็น JSON อย่างเดียว ไม่มีข้อความอื่น รูปแบบ:
+ส่งคำตอบผ่าน tool submit_clip_plans เท่านั้น ตัวอย่างโครงสร้าง:
 {{"clips":[{{"clip":1,"angle":"...","hook":"...","points":[{{"text":"...","start":4,"end":8}}],"cta":"...","caption":"..."}}]}}"""
+
+
+TOOL = {
+    "name": "submit_clip_plans",
+    "description": "ส่งข้อความบนคลิปและแคปชั่นของทุกคลิป",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "clips": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "clip": {"type": "integer", "description": "ลำดับคลิป เริ่มที่ 1"},
+                        "angle": {"type": "string"},
+                        "hook": {"type": "string"},
+                        "points": {"type": "array", "items": {
+                            "type": "object",
+                            "properties": {"text": {"type": "string"}, "start": {"type": "number"}, "end": {"type": "number"}},
+                            "required": ["text", "start", "end"]}},
+                        "cta": {"type": "string"},
+                        "caption": {"type": "string"},
+                    },
+                    "required": ["clip", "hook", "points", "cta", "caption"],
+                },
+            }
+        },
+        "required": ["clips"],
+    },
+}
 
 
 def _load_products():
@@ -67,16 +97,17 @@ def write_content(product: str, clips: list[dict], knowledge: list[dict] | None 
     system = SYSTEM.format(brand=config.BRAND_NAME, n=len(clips))
     last_err = None
     for attempt in range(2):
-        msg = api.messages.create(model=config.CLAUDE_MODEL, max_tokens=3000, system=system,
+        msg = api.messages.create(model=config.CLAUDE_MODEL, max_tokens=4000, system=system,
+                                  tools=[TOOL], tool_choice={"type": "tool", "name": TOOL["name"]},
                                   messages=[{"role": "user", "content": content}])
-        text = "".join(b.text for b in msg.content if b.type == "text")
         try:
-            data = json.loads(text[text.index("{"): text.rindex("}") + 1])
+            data = next(b.input for b in msg.content if b.type == "tool_use")
             plans = sorted(data["clips"], key=lambda c: c.get("clip", 0))
             if len(plans) >= len(clips):
                 return plans[: len(clips)]
             last_err = f"got {len(plans)} plans"
-        except (ValueError, KeyError) as e:
-            last_err = e
+        except (StopIteration, KeyError, TypeError) as e:
+            text = "".join(getattr(b, "text", "") for b in msg.content)
+            last_err = f"{type(e).__name__}; stop_reason={msg.stop_reason}; reply={text[:300]!r}"
         log.warning("content editor reply not usable (%s), retrying", last_err)
     raise RuntimeError(f"Content Editor failed: {last_err}")
