@@ -70,8 +70,22 @@ def create_post(channel_id: str, text: str, asset_id: str, due_at: datetime) -> 
     return res["post"]["id"]
 
 
+def first_slot() -> datetime:
+    """When the first clip of this run is posted (aware datetime)."""
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo(config.TIMEZONE)
+    now = datetime.now(tz)
+    if config.POST_AT:
+        hh, mm = (int(x) for x in config.POST_AT.split(":"))
+        target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if target <= now + timedelta(minutes=20):      # too close or past: next day
+            target += timedelta(days=1)
+        return target
+    return now + timedelta(minutes=config.POST_DELAY_MINUTES)
+
+
 def due_time(index: int) -> datetime:
-    return datetime.now(timezone.utc) + timedelta(minutes=config.POST_DELAY_MINUTES + index * config.POST_GAP_MINUTES)
+    return first_slot() + timedelta(minutes=index * config.POST_GAP_MINUTES)
 
 
 def create_idea(title: str, text: str):

@@ -127,7 +127,10 @@ BUFFER_CHANNEL_IDS = [c.strip() for c in env("BUFFER_CHANNEL_IDS", "").split(","
 BUFFER_CHANNEL_NAMES = [c.strip() for c in env("BUFFER_CHANNEL_NAMES", "coachkae6666,patchaya963,coachkaepanan").split(",")]
 # notification = phone reminder, you add the basket and post by hand.
 BUFFER_SCHEDULING_TYPE = env("BUFFER_SCHEDULING_TYPE", "notification")
-# Minutes after the run for the first reminder, and gap between channels.
+# Fixed posting time (local, HH:MM): clips made at any time are scheduled for the next
+# occurrence of this time, so they can be reviewed first. Empty = post right after the run.
+POST_AT = env("POST_AT", "07:00")
+# Minutes after the run for the first reminder (when POST_AT is empty), and gap between channels.
 POST_DELAY_MINUTES = int(env("POST_DELAY_MINUTES", "10"))
 POST_GAP_MINUTES = int(env("POST_GAP_MINUTES", "5"))
 

@@ -10,7 +10,7 @@ import json
 import logging
 import shutil
 import sys
-from datetime import datetime
+
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -154,7 +154,9 @@ def main():
         return 0
 
     tz = ZoneInfo(config.TIMEZONE)
-    today = datetime.now(tz).strftime("%Y-%m-%d")
+    # the run belongs to the day its clips are posted (e.g. made at 19:00, posted 07:00 next day)
+    today = buffer_pub.first_slot().astimezone(tz).strftime("%Y-%m-%d")
+    log.info("clips for %s (first post %s)", today, buffer_pub.first_slot().strftime("%Y-%m-%d %H:%M"))
     if not config.FORCE and con.execute("SELECT 1 FROM runs WHERE run_date=? AND status IN ('done','partial')", (today,)).fetchone():
         log.info("already ran today (%s); set FORCE=1 to run again", today)
         return 0
