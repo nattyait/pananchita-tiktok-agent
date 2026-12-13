@@ -97,7 +97,7 @@ def write_content(product: str, clips: list[dict], knowledge: list[dict] | None 
     system = SYSTEM.format(brand=config.BRAND_NAME, n=len(clips))
     last_err = None
     for attempt in range(2):
-        msg = api.messages.create(model=config.CLAUDE_MODEL, max_tokens=4000, system=system,
+        msg = api.messages.create(model=config.CLAUDE_MODEL, max_tokens=16000, system=system,
                                   tools=[TOOL], tool_choice={"type": "auto"},
                                   messages=[{"role": "user", "content": content}])
         text = "".join(getattr(b, "text", "") or "" for b in msg.content if b.type == "text")
