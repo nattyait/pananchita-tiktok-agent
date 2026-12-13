@@ -52,6 +52,7 @@ MAX_KNOWLEDGE_TEXT_CHARS = int(env("MAX_KNOWLEDGE_TEXT_CHARS", "60000"))
 CLIPS_PER_RUN = int(env("CLIPS_PER_RUN", "3"))
 PRODUCT_ONLY = env("PRODUCT_ONLY", "")             # force one product (e.g. Glownex)
 MAX_CLIP_SECONDS = float(env("MAX_CLIP_SECONDS", "90"))
+MIN_MAIN_SPEECH = float(env("MIN_MAIN_SPEECH", "12"))   # talking clips with less speech are not used as main
 # speech detection
 TALK_MIN_SPEECH_SECONDS = float(env("TALK_MIN_SPEECH_SECONDS", "4"))
 TALK_MIN_SPEECH_RATIO = float(env("TALK_MIN_SPEECH_RATIO", "0.30"))
@@ -79,9 +80,18 @@ FONT_BODY = env("FONT_BODY", "Prompt-SemiBold.ttf")
 HOOK_Y = int(env("HOOK_Y", "300"))
 POINT_Y = int(env("POINT_Y", "1300"))
 CTA_Y = int(env("CTA_Y", "1320"))
-HEADER_TOP = int(env("HEADER_TOP", "120"))       # header block (pictures + 3 lines) starts here
+HEADER_TOP = int(env("HEADER_TOP", "0"))         # header block (pictures + 3 lines) starts here (0 = top edge)
 HEADER_IMG_H = int(env("HEADER_IMG_H", "255"))   # height of the product pictures in the header
 CAPTION_Y = int(env("CAPTION_Y", "1440"))        # baseline of the bottom caption
+HEADLINE_SIZE = int(env("HEADLINE_SIZE", "82"))
+SUBLINE_SIZE = int(env("SUBLINE_SIZE", "50"))
+BENEFITS_SIZE = int(env("BENEFITS_SIZE", "40"))
+CAPTION_SIZE = int(env("CAPTION_SIZE", "68"))
+# keep the header off the speaker's face: hide it while a face reaches into it
+FACE_STEP = float(env("FACE_STEP", "0.4"))
+FACE_MARGIN = int(env("FACE_MARGIN", "30"))
+FACE_MIN_SHOW = float(env("FACE_MIN_SHOW", "1.2"))
+FACE_MIN_HIDE = float(env("FACE_MIN_HIDE", "0.8"))
 # look: light + smooth skin + slightly slimmer figure (talking clips)
 BEAUTY_ON = env("BEAUTY_ON", "1") == "1"
 SLIM = float(env("SLIM", "0.05"))                # 0.05 = 5% taller/slimmer

@@ -74,18 +74,19 @@ def sync_index(con, dbx):
 # ------------------------------------------------------------------ choose --
 
 def free_talks(con, product=None):
-    q = "SELECT * FROM sources WHERE kind='talk' AND status='free' AND missing=0"
-    args = ()
+    q = "SELECT * FROM sources WHERE kind='talk' AND status='free' AND missing=0 AND speech_secs >= ?"
+    args = (config.MIN_MAIN_SPEECH,)
     if product:
         q += " AND product=?"
-        args = (product,)
+        args = (config.MIN_MAIN_SPEECH, product)
     return con.execute(q + " ORDER BY path", args).fetchall()
 
 
 def stock(con):
     """{product: {"talk": n_free_talk_clips, "broll": free_insert_seconds, "images": n}}"""
     out = {}
-    for r in con.execute("SELECT product, COUNT(*) n FROM sources WHERE kind='talk' AND status='free' AND missing=0 GROUP BY product"):
+    for r in con.execute("SELECT product, COUNT(*) n FROM sources WHERE kind='talk' AND status='free' AND missing=0 "
+                         "AND speech_secs >= ? GROUP BY product", (config.MIN_MAIN_SPEECH,)):
         out.setdefault(r["product"], {"talk": 0, "broll": 0.0, "images": 0})["talk"] = r["n"]
     for r in con.execute("""SELECT s.product, SUM(g.end-g.start) secs FROM segments g JOIN sources s ON s.id=g.source_id
                             WHERE g.status='free' AND s.missing=0 GROUP BY s.product"""):

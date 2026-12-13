@@ -137,10 +137,20 @@ def _rounded(im, radius):
     return im
 
 
+def _rounded_bottom(im, radius):
+    """Pictures touching the top edge: square top corners, rounded bottom."""
+    mask = Image.new("L", im.size, 0)
+    d = ImageDraw.Draw(mask)
+    d.rounded_rectangle((0, -radius, im.width - 1, im.height - 1), radius=radius, fill=255)
+    im = im.convert("RGBA")
+    im.putalpha(mask)
+    return im
+
+
 def header(headline, subline, benefits, images, out: Path):
-    """images: list of PIL-openable paths (0-2). Returns the PNG path, or None if nothing to draw."""
+    """images: list of PIL-openable paths (0-2). Returns (PNG path, bottom y) or (None, 0)."""
     if not (headline or subline or benefits or images):
-        return None
+        return None, 0
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     y = config.HEADER_TOP
     imgs = [p for p in images or [] if p][:2]
@@ -154,16 +164,16 @@ def header(headline, subline, benefits, images, out: Path):
             except Exception:
                 continue
             im = ImageOps.fit(im, (iw, ih))
-            layer.alpha_composite(_rounded(im, 18), (x, y))
+            layer.alpha_composite(_rounded(im, 18) if y > 0 else _rounded_bottom(im, 18), (x, y))
             x += iw + gap
         y += ih + 22
     else:
         y = config.HOOK_Y - 110
     d = ImageDraw.Draw(layer)
     for text, font_name, size, min_size, lead in (
-            (headline, config.FONT_HEADLINE, 104, 64, 1.05),
-            (subline, config.FONT_HEADLINE, 62, 42, 1.25),
-            (benefits, config.FONT_BODY, 48, 34, 1.3)):
+            (headline, config.FONT_HEADLINE, config.HEADLINE_SIZE, 54, 1.05),
+            (subline, config.FONT_HEADLINE, config.SUBLINE_SIZE, 36, 1.25),
+            (benefits, config.FONT_BODY, config.BENEFITS_SIZE, 30, 1.3)):
         if not text:
             continue
         f = _fit_line(text, font_name, size, min_size)
@@ -171,7 +181,7 @@ def header(headline, subline, benefits, images, out: Path):
         _outline_line(d, f, text, y)
         y += 10
     _shadow(layer, radius=10, offset=(0, 5), opacity=110).save(out)
-    return out
+    return out, y + 16
 
 
 def caption(text, out: Path, y=None, accent=False):
@@ -182,7 +192,7 @@ def caption(text, out: Path, y=None, accent=False):
     y = config.CAPTION_Y if y is None else y
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    f = _fit(lines, config.FONT_HEADLINE, 84, min_size=52)
+    f = _fit(lines, config.FONT_HEADLINE, config.CAPTION_SIZE, min_size=46)
     lh = int(f.size * 1.25)
     for i, ln in enumerate(lines):
         _outline_line(d, f, ln, y + i * lh, fill=config.ACCENT_COLOR if accent else "white")

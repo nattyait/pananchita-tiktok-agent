@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import (buffer_pub, config, content_editor, dropbox_src, knowledge, overlay, planner, render,
+from . import (buffer_pub, config, content_editor, dropbox_src, faces, knowledge, overlay, planner, render,
                report, sfx, transcribe)
 from .db import connect, now_iso
 from .footage import keep_ranges
@@ -51,43 +51,60 @@ def effects(plan: dict, duration: float, layers: list, lib: dict):
     return zooms, sounds
 
 
-def header_pictures(con, product, clip, plan, work: Path, dbx, used: set):
-    """Up to 2 pictures for the header: product photos from Dropbox first, else cut from the clip."""
-    pics = []
-    for r in con.execute("SELECT * FROM images WHERE product=? AND missing=0 ORDER BY use_count, RANDOM()", (product,)):
-        if r["id"] in used:
+def pick_photos(con, product, dbx, used: set, n=2):
+    """Product photos from Dropbox for one clip's header (not reused within the same run)."""
+    rows = con.execute("SELECT * FROM images WHERE product=? AND missing=0 ORDER BY use_count, RANDOM()", (product,)).fetchall()
+    # prefer photos not yet used in this run; reuse others when there are too few
+    rows = [r for r in rows if r["id"] not in used] + [r for r in rows if r["id"] in used]
+    pics, ids = [], []
+    for r in rows:
+        if r["id"] in ids:
             continue
         try:
             pics.append(knowledge._cached(dbx, r["path"], r["content_hash"]))
+            ids.append(r["id"])
             used.add(r["id"])
         except Exception as e:
             log.warning("header photo %s: %s", r["path"], e)
-        if len(pics) == 2:
-            return pics
+        if len(pics) == n:
+            break
+    return pics
+
+
+def add_crops(clip, plan, work: Path):
+    """Fill the header up to 2 pictures with the product cut out of the clip."""
+    pics = list(clip.get("pictures") or [])
     shots = list(plan.get("product_shots") or []) + [{"time": z["start"] + 0.6, "x": z["x"], "y": z["y"]}
                                                      for z in plan.get("zooms") or []]
+    taken = []
     for k, sh in enumerate(shots):
-        if len(pics) == 2:
+        if len(pics) >= 2:
             break
         t = min(max(0.5, float(sh.get("time", 0))), clip["duration"] - 0.5)
-        if any(abs(t - u) < 2 for u in clip.setdefault("_shot_times", [])):
+        if any(abs(t - u) < 2 for u in taken):
             continue
         try:
             pics.append(render.product_crop(clip["main"], t, float(sh.get("x", 0.5)), float(sh.get("y", 0.45)),
                                             work / f"c{clip['no']}_shot{k}.jpg"))
-            clip["_shot_times"].append(t)
+            taken.append(t)
         except Exception as e:
             log.warning("product crop failed: %s", e)
     return pics
 
 
-def text_layers(plan: dict, duration: float, work: Path, name: str, pictures=()):
-    """Header (whole clip) + bottom captions + CTA as timed PNG layers."""
+def text_layers(plan: dict, duration: float, work: Path, name: str, pictures=(), face_tops=(), inserts=()):
+    """Header (whenever it does not cover the face) + bottom captions + CTA as timed PNG layers."""
     layers = []
     headline = plan.get("headline") or plan.get("hook")
-    if (p := overlay.header(headline, plan.get("subline"), plan.get("benefits"), list(pictures), work / f"{name}_header.png")):
-        layers.append({"png": p, "at": 0.0, "end": round(duration, 2), "kind": "header"})
-    cta_start = max(2.0, duration - 3.5)
+    p, bottom = overlay.header(headline, plan.get("subline"), plan.get("benefits"), list(pictures), work / f"{name}_header.png")
+    if p:
+        wins = faces.header_windows(face_tops, bottom, duration, inserts)
+        hidden = duration - sum(b - a for a, b in wins)
+        if hidden > 0.5:
+            log.info("%s: header hidden %.1fs to keep the face clear", name, hidden)
+        for a, b in wins:
+            layers.append({"png": p, "at": a, "end": b, "kind": "header"})
+    cta_start = max(1.0, duration - min(4.0, duration * 0.45))
     last = 1.5
     for i, pt in enumerate(plan.get("points") or []):
         s = max(last + 0.3, float(pt.get("start", last)))
@@ -95,7 +112,8 @@ def text_layers(plan: dict, duration: float, work: Path, name: str, pictures=())
         if e - s >= 1.5 and (png := overlay.caption(pt.get("text"), work / f"{name}_p{i}.png")):
             layers.append({"png": png, "at": round(s, 2), "end": round(e, 2), "kind": "point"})
             last = e
-    if duration > 6 and (p := overlay.caption(plan.get("cta"), work / f"{name}_cta.png", accent=True)):
+    cta_text = plan.get("cta") or "กดตะกร้าด้านล่างได้เลย!"
+    if (p := overlay.caption(cta_text, work / f"{name}_cta.png", accent=True)):
         layers.append({"png": p, "at": round(cta_start, 2), "end": round(duration, 2), "kind": "cta"})
     return layers
 
@@ -180,6 +198,12 @@ def main():
                           "transcript": transcribe.transcribe(main_file)})
         shutil.rmtree(work / "src", ignore_errors=True)
 
+        # ---- header photos (shown to Claude so the text matches the promo in the pictures)
+        header_used = set()
+        for clip in clips:
+            clip["pictures"] = pick_photos(con, product, dbx, header_used)
+            clip["face_tops"] = faces.face_tops(clip["main"], clip["duration"])
+
         # ---- Content Editor
         kb = (knowledge.blocks(dbx, kfiles.get(config.BRAND_KEY, []), "ข้อมูลแบรนด์ (ใช้กับทุกสินค้า)")
               + knowledge.blocks(dbx, kfiles.get(product, []), f"ข้อมูลสินค้า: {product}"))
@@ -187,11 +211,10 @@ def main():
 
         # ---- Video Editor: zoom + inserts + text + sound effects in one pass
         lib = sfx.library(dbx, kfiles.get(config.SFX_KEY, []))
-        header_used = set()
         for clip, plan in zip(clips, plans):
             name = f"c{clip['no']}"
-            pics = header_pictures(con, product, clip, plan, work, dbx, header_used)
-            layers = text_layers(plan, clip["duration"], work, name, pics)
+            pics = add_crops(clip, plan, work)
+            layers = text_layers(plan, clip["duration"], work, name, pics, clip["face_tops"], clip["inserts"])
             zooms, sounds = effects(plan, clip["duration"], layers, lib)
             log.info("clip %d: %d captions, %d zooms, %d sounds", clip["no"], len(layers), len(zooms), len(sounds))
             clip["final"] = work / f"{today}_{product}_{clip['no']}.mp4"
