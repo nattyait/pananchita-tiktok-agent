@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS sources (
     kind TEXT,                     -- talk | broll
     speech_json TEXT,              -- [[start, end], ...] seconds of speech
     speech_secs REAL,
-    status TEXT DEFAULT 'free',    -- talk only: free | reserved | used
+    status TEXT DEFAULT 'free',    -- talk only: free | reserved | used | promo_expired
     run_id INTEGER,
     clip_no INTEGER,
     indexed_at TEXT,
@@ -82,4 +82,11 @@ def connect():
     con = sqlite3.connect(config.DB_PATH)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    for table, col, decl in (("images", "promo", "TEXT"), ("images", "promo_checked", "INTEGER DEFAULT 0"),
+                             ("images", "expired", "INTEGER DEFAULT 0"), ("sources", "transcript_json", "TEXT")):
+        try:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        except sqlite3.OperationalError:
+            pass  # already there
+    con.commit()
     return con

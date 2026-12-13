@@ -25,3 +25,25 @@ def transcribe(path: Path):
     except Exception as e:
         log.warning("transcription failed (%s) – Claude will work from the pictures only", e)
         return []
+
+
+def remap(segs, ranges):
+    """Source-timeline transcript -> timeline of the clip made from `ranges` (pauses removed)."""
+    out, offsets, acc = [], [], 0.0
+    for a, b in ranges:
+        offsets.append((a, b, acc))
+        acc += b - a
+
+    def conv(t):
+        for a, b, off in offsets:
+            if t < a:
+                return off
+            if t <= b:
+                return off + (t - a)
+        return acc
+
+    for s, e, text in segs:
+        ns, ne = conv(s), conv(e)
+        if ne - ns >= 0.2:
+            out.append((round(ns, 1), round(ne, 1), text))
+    return out

@@ -122,7 +122,7 @@ def _b64(path):
     return base64.standard_b64encode(path.read_bytes()).decode()
 
 
-def write_content(product: str, clips: list[dict], knowledge: list[dict] | None = None) -> list[dict]:
+def write_content(product: str, clips: list[dict], knowledge: list[dict] | None = None, expired=()) -> list[dict]:
     """clips: [{"frames": [(t, Path)], "duration": s, "transcript": [(s, e, text)]}]. One plan per clip.
 
     knowledge: content blocks from knowledge.blocks() (brand + product files in Dropbox).
@@ -131,6 +131,8 @@ def write_content(product: str, clips: list[dict], knowledge: list[dict] | None 
         raise SystemExit("Set ANTHROPIC_API_KEY")
     info = _load_products().get(product, {})
     content = list(knowledge or [])
+    if expired:
+        content.append({"type": "text", "text": "โปรที่หมดแล้ว ห้ามเขียนถึงเด็ดขาด (แม้คนในคลิปจะพูด): " + ", ".join(expired)})
     extra = f"\nข้อมูลเพิ่ม: {info['notes']}" if info.get("notes") else ""
     if not knowledge and not extra:
         extra = "\n(ไม่มีข้อมูลสินค้าแนบมา ให้ดูจากภาพในคลิป)"
@@ -179,3 +181,34 @@ def write_content(product: str, clips: list[dict], knowledge: list[dict] | None 
                         f"blocks={[b.type for b in msg.content]}; reply={text[:400]!r}")
         log.warning("content editor reply not usable (%s), retrying", last_err)
     raise RuntimeError(f"Content Editor failed: {last_err}")
+
+
+def read_promos(paths) -> list[str]:
+    """Read the promotion printed on each photo ("" if none). One Claude call per 12 photos."""
+    if not config.ANTHROPIC_API_KEY or not paths:
+        return [""] * len(paths)
+    api = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
+    out = []
+    for i in range(0, len(paths), 12):
+        batch = paths[i:i + 12]
+        content = [{"type": "text", "text":
+                    "แต่ละรูปต่อไปนี้มีโปรโมชั่น/ราคาเขียนอยู่ไหม ถ้ามีให้คัดลอกข้อความโปรสั้นๆ ตามที่เห็น (เช่น \"ซื้อ 1 แถม 1 590\") "
+                    "ถ้าไม่มีให้ตอบ \"\" ตอบเป็น JSON ล้วน: {\"promos\": [\"...\", ...]} เรียงตามลำดับรูป จำนวนเท่ากับรูป"}]
+        for k, p in enumerate(batch, 1):
+            content.append({"type": "text", "text": f"รูป {k}:"})
+            try:
+                content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                            "data": base64.standard_b64encode(_jpeg(p, 640)).decode()}})
+            except Exception:
+                content.append({"type": "text", "text": "(เปิดรูปไม่ได้)"})
+        promos = [""] * len(batch)
+        try:
+            msg = api.messages.create(model=config.CLAUDE_MODEL, max_tokens=8000,
+                                      messages=[{"role": "user", "content": content}])
+            text = "".join(b.text for b in msg.content if b.type == "text")
+            got = json.loads(text[text.index("{"): text.rindex("}") + 1]).get("promos", [])
+            promos = [str(x or "") for x in got][:len(batch)] + [""] * max(0, len(batch) - len(got))
+        except Exception as e:
+            log.warning("could not read promotions on photos: %s", e)
+        out += promos
+    return out

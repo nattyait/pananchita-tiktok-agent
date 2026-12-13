@@ -91,7 +91,7 @@ def stock(con):
     for r in con.execute("""SELECT s.product, SUM(g.end-g.start) secs FROM segments g JOIN sources s ON s.id=g.source_id
                             WHERE g.status='free' AND s.missing=0 GROUP BY s.product"""):
         out.setdefault(r["product"], {"talk": 0, "broll": 0.0, "images": 0})["broll"] = r["secs"] or 0
-    for r in con.execute("SELECT product, COUNT(*) n FROM images WHERE missing=0 GROUP BY product"):
+    for r in con.execute("SELECT product, COUNT(*) n FROM images WHERE missing=0 AND expired=0 GROUP BY product"):
         out.setdefault(r["product"], {"talk": 0, "broll": 0.0, "images": 0})["images"] = r["n"]
     return out
 
@@ -109,6 +109,56 @@ def pick_product(con):
         return None, st
     pool.sort(key=lambda p: (last_used.get(p) or "", -st[p]["talk"]))
     return pool[0], st
+
+
+def _norm(text):
+    import re
+    thai_digits = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+    return re.sub(r"[\s,.\-–:]+", "", (text or "").translate(thai_digits).lower())
+
+
+def mentions_expired(text, expired):
+    t = _norm(text)
+    return any(_norm(e) and _norm(e) in t for e in expired)
+
+
+def apply_expired(con, product, expired):
+    """Flag photos / talking clips of this product that show or mention an ended promotion.
+    Re-evaluated every run, so removing a line from the file brings them back."""
+    for r in con.execute("SELECT id, promo FROM images WHERE product=? AND promo_checked=1", (product,)).fetchall():
+        con.execute("UPDATE images SET expired=? WHERE id=?", (int(mentions_expired(r["promo"], expired)), r["id"]))
+    for r in con.execute("""SELECT id, status, transcript_json FROM sources WHERE product=? AND kind='talk'
+                            AND transcript_json IS NOT NULL AND status IN ('free','promo_expired')""", (product,)).fetchall():
+        said = " ".join(seg[2] for seg in json.loads(r["transcript_json"]))
+        new = "promo_expired" if mentions_expired(said, expired) else "free"
+        if new != r["status"]:
+            con.execute("UPDATE sources SET status=? WHERE id=?", (new, r["id"]))
+    con.commit()
+
+
+def choose_talks(con, product, run_id, expired, transcribe_source):
+    """Reserve up to CLIPS_PER_RUN talking clips that do not mention an ended promotion.
+    transcribe_source(row) -> [(start, end, text)] on the source timeline (cached in the ledger)."""
+    chosen = []
+    for t in free_talks(con, product):
+        if len(chosen) == config.CLIPS_PER_RUN:
+            break
+        if t["transcript_json"] is None:
+            segs = transcribe_source(t)
+            con.execute("UPDATE sources SET transcript_json=? WHERE id=?", (json.dumps(segs, ensure_ascii=False), t["id"]))
+            con.commit()
+        else:
+            segs = json.loads(t["transcript_json"])
+        said = " ".join(seg[2] for seg in segs)
+        if expired and mentions_expired(said, expired):
+            log.info("skip %s: mentions an ended promotion", t["path"])
+            con.execute("UPDATE sources SET status='promo_expired' WHERE id=?", (t["id"],))
+            con.commit()
+            continue
+        con.execute("UPDATE sources SET status='reserved', run_id=?, clip_no=? WHERE id=?", (run_id, len(chosen) + 1, t["id"]))
+        con.commit()
+        chosen.append((t, segs))
+    return chosen
 
 
 def reserve_talks(con, product, run_id):
@@ -154,7 +204,7 @@ def fill_slots(con, product, run_id, clip_no, slots, used_images: set):
         WHERE g.status='free' AND s.missing=0 AND s.product=? ORDER BY RANDOM()""", (product,)).fetchall()
     pieces = [dict(p) for p in pieces]
     imgs = [dict(r) for r in con.execute(
-        "SELECT * FROM images WHERE product=? AND missing=0 ORDER BY use_count, RANDOM()", (product,)).fetchall()
+        "SELECT * FROM images WHERE product=? AND missing=0 AND expired=0 ORDER BY use_count, RANDOM()", (product,)).fetchall()
         if r["id"] not in used_images]
     plan, last_src = [], None
     for i, (s, e) in enumerate(slots):

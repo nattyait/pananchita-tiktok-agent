@@ -59,7 +59,7 @@ def status_txt(con) -> str:
                COALESCE(SUM(CASE WHEN g.status='used' THEN g.end-g.start END),0) used_b
         FROM sources s LEFT JOIN segments g ON g.source_id=s.id
         WHERE s.missing=0 GROUP BY s.id ORDER BY s.product, s.kind DESC, s.path""").fetchall()
-    imgs = con.execute("SELECT product, COUNT(*) n, SUM(use_count) u FROM images WHERE missing=0 GROUP BY product").fetchall()
+    imgs = con.execute("SELECT product, SUM(expired=0) n, SUM(expired) x, SUM(use_count) u FROM images WHERE missing=0 GROUP BY product").fetchall()
     img_by = {r["product"]: r for r in imgs}
     products = {}
     for r in srcs:
@@ -74,11 +74,13 @@ def status_txt(con) -> str:
         days = free_t // config.CLIPS_PER_RUN
         flag = "  ⚠️ คลิปพูดไม่พอสำหรับ 3 ช่อง เติมได้เลย" if free_t < config.CLIPS_PER_RUN else ""
         out.append(f"■ {product}: คลิปพูดเหลือ {free_t}/{len(talks)} (พอ ~{days} วัน) | ฟุตเทจแทรกเหลือ {free_b:.0f} วิ"
-                   f" | รูป {ir['n'] if ir else 0} รูป | ใช้ล่าสุด {last.get(product, '-')}{flag}")
+                   f" | รูป {ir['n'] if ir else 0} รูป" + (f" (ตัดรูปโปรหมดแล้ว {ir['x']})" if ir and ir["x"] else "")
+                   + f" | ใช้ล่าสุด {last.get(product, '-')}{flag}")
         for f in files:
             name = PurePosixPath(f["path"]).name
             if f["kind"] == "talk":
-                state = {"free": "ยังไม่ใช้", "used": "ใช้แล้ว", "reserved": "กำลังใช้"}.get(f["status"], f["status"])
+                state = {"free": "ยังไม่ใช้", "used": "ใช้แล้ว", "reserved": "กำลังใช้",
+                         "promo_expired": "ไม่ใช้ (พูดถึงโปรที่หมดแล้ว)"}.get(f["status"], f["status"])
                 out.append(f"    [คลิปพูด]   {name:36s} {f['duration'] or 0:5.0f} วิ (พูด {f['speech_secs'] or 0:.0f} วิ)  {state}")
             else:
                 state = "ยังไม่ใช้" if f["used_b"] == 0 else ("ใช้หมดแล้ว" if f["free_b"] < config.SEG_MIN else "ใช้ไปบางส่วน")

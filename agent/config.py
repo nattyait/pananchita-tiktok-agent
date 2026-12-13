@@ -37,6 +37,9 @@ DROPBOX_LOG_PATH = env("DROPBOX_LOG_PATH", DROPBOX_ROOT)
 INFO_DIR_NAME = env("INFO_DIR_NAME", "ข้อมูลสินค้า")
 BRAND_DIR_NAME = env("BRAND_DIR_NAME", "_ข้อมูลแบรนด์")
 PRODUCT_INFO_NAMES = ("ข้อมูลสินค้า.txt", "info.txt")
+# Promotions that have ended, one per line, e.g. "1 แถม 1" — photos showing them and
+# talking clips that mention them are not used, and the text never mentions them.
+EXPIRED_PROMO_FILE = env("EXPIRED_PROMO_FILE", "โปรหมดแล้ว.txt")
 BRAND_KEY = "__brand__"
 # Your own sound effects (wow.mp3, ding.wav, typing.*, whoosh.*) — replace the built-in ones
 SFX_DIR_NAME = env("SFX_DIR_NAME", "_เสียงประกอบ")

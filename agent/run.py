@@ -53,7 +53,8 @@ def effects(plan: dict, duration: float, layers: list, lib: dict):
 
 def pick_photos(con, product, dbx, used: set, n=2):
     """Product photos from Dropbox for one clip's header (not reused within the same run)."""
-    rows = con.execute("SELECT * FROM images WHERE product=? AND missing=0 ORDER BY use_count, RANDOM()", (product,)).fetchall()
+    rows = con.execute("SELECT * FROM images WHERE product=? AND missing=0 AND expired=0 ORDER BY use_count, RANDOM()",
+                       (product,)).fetchall()
     # prefer photos not yet used in this run; reuse others when there are too few
     rows = [r for r in rows if r["id"] not in used] + [r for r in rows if r["id"] in used]
     pics, ids = [], []
@@ -183,11 +184,6 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
 
     try:
-        talks = planner.reserve_talks(con, product, run_id)
-        log.info("run %s: product=%s, %d talking clip(s)", run_id, product, len(talks))
-        if len(talks) < config.CLIPS_PER_RUN:
-            log.warning("only %d talking clip(s) left for %s", len(talks), product)
-
         clips, used_images, src_cache = [], set(), {}
 
         def fetch(path, suffix_key):
@@ -196,6 +192,46 @@ def main():
                 dropbox_src.download(dbx, path, local)
                 src_cache[path] = local
             return src_cache[path]
+
+        # ---- ended promotions: never show / mention them
+        expired = []
+        for path, chash in kfiles.get(product, []):
+            if Path(path).name == config.EXPIRED_PROMO_FILE:
+                txt = knowledge._cached(dbx, path, chash).read_text(encoding="utf-8", errors="replace")
+                expired = [ln.strip(" -•\t") for ln in txt.splitlines() if ln.strip(" -•\t")]
+        if expired:
+            log.info("ended promotions for %s: %s", product, ", ".join(expired))
+            unchecked = con.execute("SELECT * FROM images WHERE product=? AND missing=0 AND promo_checked=0",
+                                    (product,)).fetchall()
+            if unchecked:
+                log.info("reading promotions on %d new photo(s)", len(unchecked))
+                local = [knowledge._cached(dbx, r["path"], r["content_hash"]) for r in unchecked]
+                for r, promo in zip(unchecked, content_editor.read_promos(local)):
+                    con.execute("UPDATE images SET promo=?, promo_checked=1 WHERE id=?", (promo, r["id"]))
+                con.commit()
+        planner.apply_expired(con, product, expired)
+        n_exp = con.execute("SELECT COUNT(*) FROM images WHERE product=? AND expired=1", (product,)).fetchone()[0]
+        if n_exp:
+            log.info("%d photo(s) of %s show an ended promotion: not used", n_exp, product)
+
+        def transcribe_source(row):
+            return transcribe.transcribe(fetch(row["path"], f"talk{row['id']}"))
+
+        picked = planner.choose_talks(con, product, run_id, expired, transcribe_source)
+        talks = [t for t, _ in picked]
+        source_transcripts = {t["id"]: segs for t, segs in picked}
+        log.info("run %s: product=%s, %d talking clip(s)", run_id, product, len(talks))
+        if not talks:
+            msg = f"{product}: ไม่มีคลิปพูดที่ใช้ได้ (ที่เหลือพูดถึงโปรที่หมดแล้ว หรือใช้ไปแล้ว)"
+            log.warning(msg)
+            con.execute("UPDATE runs SET status='exhausted', note=? WHERE id=?", (msg, run_id))
+            con.commit()
+            report.publish(con, dbx)
+            if not config.DRY_RUN:
+                buffer_pub.create_idea("⚠️ คลิปพูดหมด – เติมคลิปใน Dropbox", msg)
+            return 1
+        if len(talks) < config.CLIPS_PER_RUN:
+            log.warning("only %d talking clip(s) left for %s", len(talks), product)
 
         # ---- Video Editor: main clip without pauses, then plan inserts (small boxes off the face)
         pip_sizes = sorted({config.PIP_SIZE // 2 * 2, config.PIP_SIZE_SMALL // 2 * 2}, reverse=True)
@@ -240,7 +276,7 @@ def main():
             log.info("clip %d: %d insert boxes (%s)", ci, len(inserts), ", ".join(f"{i['kind']}@{i['at']:.1f}" for i in inserts))
             clips.append({"no": ci, "talk": t, "main": main_file, "duration": dur, "inserts": inserts, "boxes": boxes,
                           "frames": render.extract_frames(main_file, 8, work / f"frames{ci}", dur),
-                          "transcript": transcribe.transcribe(main_file)})
+                          "transcript": transcribe.remap(source_transcripts.get(t["id"]) or [], ranges)})
 
         # ---- header pictures: brand media (owner) + product footage loop / product photos
         header_used = set()
@@ -267,7 +303,7 @@ def main():
         # ---- Content Editor
         kb = (knowledge.blocks(dbx, kfiles.get(config.BRAND_KEY, []), "ข้อมูลแบรนด์ (ใช้กับทุกสินค้า)")
               + knowledge.blocks(dbx, kfiles.get(product, []), f"ข้อมูลสินค้า: {product}"))
-        plans = content_editor.write_content(product, clips, kb)
+        plans = content_editor.write_content(product, clips, kb, expired)
 
         # ---- Video Editor: zoom + inserts + header (with video tiles) + text + sound effects in one pass
         lib = sfx.library(dbx, kfiles.get(config.SFX_KEY, []))
