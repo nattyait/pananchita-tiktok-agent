@@ -8,7 +8,7 @@ Lines are split with "|" (Claude decides the breaks); long lines shrink to fit.
 import re
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from . import config
 
@@ -103,3 +103,88 @@ def point(text, out: Path, y=None):
 def cta(text, out: Path, y=None):
     y = config.CTA_Y if y is None else y
     return _card(text, out, y, fill=config.CTA_COLOR, color="white", font_name=config.FONT_HEADLINE, size=72)
+
+
+# --------------------------------------------- TikTok-shop "header" style --
+# Top: 1-2 product pictures side by side, then a big headline, a product/offer
+# line and a benefits line — white text with a thick black outline, no box.
+# Bottom: captions in the same outline style.
+
+def _outline_line(d, f, text, cy, fill="white"):
+    """Draw one centred line; *word* parts use the accent colour."""
+    runs = _runs(text)
+    total = sum(f.getlength(t) for t, _ in runs)
+    x = (W - total) / 2
+    stroke = max(5, f.size // 9)
+    for t, hl in runs:
+        d.text((x, cy), t, font=f, fill=config.ACCENT_COLOR if hl else fill,
+               stroke_width=stroke, stroke_fill=(15, 15, 15), anchor="ls")
+        x += f.getlength(t)
+
+
+def _fit_line(text, font_name, size, min_size, max_w=1010):
+    clean = "".join(t for t, _ in _runs(text))
+    while size > min_size and _font(font_name, size).getlength(clean) > max_w:
+        size -= 3
+    return _font(font_name, size)
+
+
+def _rounded(im, radius):
+    mask = Image.new("L", im.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, im.width - 1, im.height - 1), radius=radius, fill=255)
+    im = im.convert("RGBA")
+    im.putalpha(mask)
+    return im
+
+
+def header(headline, subline, benefits, images, out: Path):
+    """images: list of PIL-openable paths (0-2). Returns the PNG path, or None if nothing to draw."""
+    if not (headline or subline or benefits or images):
+        return None
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    y = config.HEADER_TOP
+    imgs = [p for p in images or [] if p][:2]
+    if imgs:
+        ih, iw, gap = config.HEADER_IMG_H, int(config.HEADER_IMG_H * 1.2), 14
+        total = len(imgs) * iw + (len(imgs) - 1) * gap
+        x = (W - total) // 2
+        for p in imgs:
+            try:
+                im = Image.open(p).convert("RGB")
+            except Exception:
+                continue
+            im = ImageOps.fit(im, (iw, ih))
+            layer.alpha_composite(_rounded(im, 18), (x, y))
+            x += iw + gap
+        y += ih + 22
+    else:
+        y = config.HOOK_Y - 110
+    d = ImageDraw.Draw(layer)
+    for text, font_name, size, min_size, lead in (
+            (headline, config.FONT_HEADLINE, 104, 64, 1.05),
+            (subline, config.FONT_HEADLINE, 62, 42, 1.25),
+            (benefits, config.FONT_BODY, 48, 34, 1.3)):
+        if not text:
+            continue
+        f = _fit_line(text, font_name, size, min_size)
+        y += int(f.size * lead) if y else f.size
+        _outline_line(d, f, text, y)
+        y += 10
+    _shadow(layer, radius=10, offset=(0, 5), opacity=110).save(out)
+    return out
+
+
+def caption(text, out: Path, y=None, accent=False):
+    """Bottom caption: big white outlined text, no box (CTA can use the accent colour)."""
+    lines = _lines(text)
+    if not lines:
+        return None
+    y = config.CAPTION_Y if y is None else y
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    f = _fit(lines, config.FONT_HEADLINE, 84, min_size=52)
+    lh = int(f.size * 1.25)
+    for i, ln in enumerate(lines):
+        _outline_line(d, f, ln, y + i * lh, fill=config.ACCENT_COLOR if accent else "white")
+    _shadow(layer, radius=10, offset=(0, 5), opacity=110).save(out)
+    return out

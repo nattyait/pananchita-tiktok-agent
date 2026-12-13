@@ -100,10 +100,22 @@ def upload_text(dbx, text: str, dropbox_path: str):
     dbx.files_upload(text.encode("utf-8"), dropbox_path, mode=WriteMode.overwrite, mute=True)
 
 
-def download(dbx, path, dest: Path):
+def download(dbx, path, dest: Path, attempts=4):
+    """Download with retries: Dropbox sometimes drops the connection mid-transfer."""
+    import time
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dbx.files_download_to_file(str(dest), path)
-    return dest
+    for i in range(attempts):
+        try:
+            dbx.files_download_to_file(str(dest), path)
+            return dest
+        except (dropbox.exceptions.ApiError, dropbox.exceptions.AuthError):
+            raise  # not a network problem: retrying will not help
+        except Exception as e:
+            if i == attempts - 1:
+                raise
+            wait = 5 * (i + 1)
+            log.warning("download of %s failed (%s), retry in %ds", path, type(e).__name__, wait)
+            time.sleep(wait)
 
 
 def upload(dbx, local: Path, dropbox_path: str):

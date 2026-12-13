@@ -19,7 +19,7 @@ from . import config
 log = logging.getLogger("sfx")
 SR = 44100
 TYPES = ("typing", "ding", "wow", "whoosh")
-VOLUME = {"typing": 0.7, "ding": 0.55, "wow": 0.6, "whoosh": 0.35}
+VOLUME = {"typing": 0.3, "ding": 0.25, "wow": 0.28, "whoosh": 0.15}
 
 
 def _write(path: Path, x: np.ndarray):

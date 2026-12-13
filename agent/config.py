@@ -79,6 +79,14 @@ FONT_BODY = env("FONT_BODY", "Prompt-SemiBold.ttf")
 HOOK_Y = int(env("HOOK_Y", "300"))
 POINT_Y = int(env("POINT_Y", "1300"))
 CTA_Y = int(env("CTA_Y", "1320"))
+HEADER_TOP = int(env("HEADER_TOP", "120"))       # header block (pictures + 3 lines) starts here
+HEADER_IMG_H = int(env("HEADER_IMG_H", "255"))   # height of the product pictures in the header
+CAPTION_Y = int(env("CAPTION_Y", "1440"))        # baseline of the bottom caption
+# look: light + smooth skin + slightly slimmer figure (talking clips)
+BEAUTY_ON = env("BEAUTY_ON", "1") == "1"
+SLIM = float(env("SLIM", "0.05"))                # 0.05 = 5% taller/slimmer
+SMOOTH = float(env("SMOOTH", "0.07"))            # skin smoothing strength (0 = off)
+BRIGHTNESS = float(env("BRIGHTNESS", "0.035"))
 ACCENT_COLOR = env("ACCENT_COLOR", "#FFE14D")      # *highlighted* words in the hook
 CTA_COLOR = env("CTA_COLOR", "#FF3E7F")
 

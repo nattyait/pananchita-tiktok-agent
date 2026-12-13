@@ -51,21 +51,51 @@ def effects(plan: dict, duration: float, layers: list, lib: dict):
     return zooms, sounds
 
 
-def text_layers(plan: dict, duration: float, work: Path, name: str):
-    """Turn Claude's plan into timed PNG layers."""
+def header_pictures(con, product, clip, plan, work: Path, dbx, used: set):
+    """Up to 2 pictures for the header: product photos from Dropbox first, else cut from the clip."""
+    pics = []
+    for r in con.execute("SELECT * FROM images WHERE product=? AND missing=0 ORDER BY use_count, RANDOM()", (product,)):
+        if r["id"] in used:
+            continue
+        try:
+            pics.append(knowledge._cached(dbx, r["path"], r["content_hash"]))
+            used.add(r["id"])
+        except Exception as e:
+            log.warning("header photo %s: %s", r["path"], e)
+        if len(pics) == 2:
+            return pics
+    shots = list(plan.get("product_shots") or []) + [{"time": z["start"] + 0.6, "x": z["x"], "y": z["y"]}
+                                                     for z in plan.get("zooms") or []]
+    for k, sh in enumerate(shots):
+        if len(pics) == 2:
+            break
+        t = min(max(0.5, float(sh.get("time", 0))), clip["duration"] - 0.5)
+        if any(abs(t - u) < 2 for u in clip.setdefault("_shot_times", [])):
+            continue
+        try:
+            pics.append(render.product_crop(clip["main"], t, float(sh.get("x", 0.5)), float(sh.get("y", 0.45)),
+                                            work / f"c{clip['no']}_shot{k}.jpg"))
+            clip["_shot_times"].append(t)
+        except Exception as e:
+            log.warning("product crop failed: %s", e)
+    return pics
+
+
+def text_layers(plan: dict, duration: float, work: Path, name: str, pictures=()):
+    """Header (whole clip) + bottom captions + CTA as timed PNG layers."""
     layers = []
-    hook_end = min(3.0, duration)
-    cta_start = max(hook_end, duration - 3.5)
-    if (p := overlay.hook(plan.get("hook"), work / f"{name}_hook.png")):
-        layers.append({"png": p, "at": 0.0, "end": hook_end, "kind": "hook"})
-    last = hook_end
+    headline = plan.get("headline") or plan.get("hook")
+    if (p := overlay.header(headline, plan.get("subline"), plan.get("benefits"), list(pictures), work / f"{name}_header.png")):
+        layers.append({"png": p, "at": 0.0, "end": round(duration, 2), "kind": "header"})
+    cta_start = max(2.0, duration - 3.5)
+    last = 1.5
     for i, pt in enumerate(plan.get("points") or []):
         s = max(last + 0.3, float(pt.get("start", last)))
         e = min(cta_start - 0.2, float(pt.get("end", s + 4)), s + 5.0)
-        if e - s >= 1.5 and (png := overlay.point(pt.get("text"), work / f"{name}_p{i}.png")):
+        if e - s >= 1.5 and (png := overlay.caption(pt.get("text"), work / f"{name}_p{i}.png")):
             layers.append({"png": png, "at": round(s, 2), "end": round(e, 2), "kind": "point"})
             last = e
-    if duration > 6 and (p := overlay.cta(plan.get("cta"), work / f"{name}_cta.png")):
+    if duration > 6 and (p := overlay.caption(plan.get("cta"), work / f"{name}_cta.png", accent=True)):
         layers.append({"png": p, "at": round(cta_start, 2), "end": round(duration, 2), "kind": "cta"})
     return layers
 
@@ -157,9 +187,11 @@ def main():
 
         # ---- Video Editor: zoom + inserts + text + sound effects in one pass
         lib = sfx.library(dbx, kfiles.get(config.SFX_KEY, []))
+        header_used = set()
         for clip, plan in zip(clips, plans):
             name = f"c{clip['no']}"
-            layers = text_layers(plan, clip["duration"], work, name)
+            pics = header_pictures(con, product, clip, plan, work, dbx, header_used)
+            layers = text_layers(plan, clip["duration"], work, name, pics)
             zooms, sounds = effects(plan, clip["duration"], layers, lib)
             log.info("clip %d: %d captions, %d zooms, %d sounds", clip["no"], len(layers), len(zooms), len(sounds))
             clip["final"] = work / f"{today}_{product}_{clip['no']}.mp4"

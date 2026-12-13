@@ -13,24 +13,37 @@ def ff(args):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
 
 
-def _video_filter(src_w, src_h):
+def _beauty():
+    """Brighter, a little warmer, smoother skin, slightly slimmer (vertical stretch)."""
+    parts = []
+    if config.SLIM > 0:
+        parts.append(f"scale={W}:{int(H * (1 + config.SLIM)) // 2 * 2},crop={W}:{H}")
+    parts.append(f"eq=brightness={config.BRIGHTNESS}:contrast=1.04:saturation=1.10:gamma=1.05")
+    if config.SMOOTH > 0:
+        parts.append(f"bilateral=sigmaS=8:sigmaR={config.SMOOTH}:planes=1,unsharp=5:5:0.25")
+    return "," + ",".join(parts)
+
+
+def _video_filter(src_w, src_h, beauty=False):
     portrait = src_h and src_w and (src_w / src_h) < 0.8
+    look = _beauty() if beauty else ""
     if portrait:
-        return (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+        return (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}{look},"
                 f"fps={FPS},setsar=1,format=yuv420p[v]")
     return (f"[0:v]fps={FPS},split[a][b];"
             f"[a]scale={W//4}:{H//4}:force_original_aspect_ratio=increase,crop={W//4}:{H//4},boxblur=10,scale={W}:{H}[bg];"
             f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]")
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2{look},setsar=1,format=yuv420p[v]")
 
 
 ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-r", str(FPS)]
 
 
-def cut_piece(src: Path, start: float, end: float, src_w: int, src_h: int, out: Path, audio=True, fade=0.02):
+def cut_piece(src: Path, start: float, end: float, src_w: int, src_h: int, out: Path, audio=True, fade=0.02,
+              beauty=False):
     dur = end - start
     args = ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(src)]
-    fc = _video_filter(src_w, src_h)
+    fc = _video_filter(src_w, src_h, beauty)
     maps = ["-map", "[v]"]
     if audio:
         fade = min(fade, dur / 4)
@@ -57,7 +70,7 @@ def build_main(src: Path, ranges, src_w, src_h, work: Path, name: str):
     parts, junctions, t = [], [], 0.0
     for i, (s, e) in enumerate(ranges):
         p = work / f"{name}_m{i:03d}.mp4"
-        cut_piece(src, s, e, src_w, src_h, p, audio=True)
+        cut_piece(src, s, e, src_w, src_h, p, audio=True, beauty=config.BEAUTY_ON)
         parts.append(p)
         t += duration_of(p)
         junctions.append(round(t, 3))
@@ -77,6 +90,21 @@ def extract_frames(video: Path, n: int, out_dir: Path, duration: float):
         ff(["-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1", "-vf", "scale=432:-2", "-q:v", "5", str(f)])
         frames.append((round(t, 1), f))
     return frames
+
+
+def product_crop(video: Path, t: float, fx: float, fy: float, out: Path, frac=0.62):
+    """Cut the product out of a frame (focus fx, fy in 0..1) for the header pictures."""
+    full = out.with_suffix(".full.png")
+    ff(["-ss", f"{max(0, t):.2f}", "-i", str(video), "-frames:v", "1", str(full)])
+    im = Image.open(full).convert("RGB")
+    cw = int(im.width * frac)
+    ch = int(cw / 1.2)
+    cx, cy = int(fx * im.width), int(fy * im.height)
+    x0 = min(max(0, cx - cw // 2), im.width - cw)
+    y0 = min(max(0, cy - ch // 2), im.height - ch)
+    im.crop((x0, y0, x0 + cw, y0 + ch)).save(out, quality=92)
+    full.unlink(missing_ok=True)
+    return out
 
 
 # ------------------------------------------------------------------ photos --
