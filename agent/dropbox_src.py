@@ -100,8 +100,16 @@ def read_text(dbx, path) -> str:
     return resp.content.decode("utf-8", errors="replace").strip()
 
 
-def upload_text(dbx, text: str, dropbox_path: str):
-    dbx.files_upload(text.encode("utf-8"), dropbox_path, mode=WriteMode.overwrite, mute=True)
+def upload_text(dbx, text: str, dropbox_path: str, attempts=3):
+    import time
+    for i in range(attempts):
+        try:
+            dbx.files_upload(text.encode("utf-8"), dropbox_path, mode=WriteMode.overwrite, mute=True)
+            return
+        except Exception:
+            if i == attempts - 1:
+                raise
+            time.sleep(5 * (i + 1))
 
 
 def download(dbx, path, dest: Path, attempts=4):
@@ -122,8 +130,19 @@ def download(dbx, path, dest: Path, attempts=4):
             time.sleep(wait)
 
 
-def upload(dbx, local: Path, dropbox_path: str):
-    _upload(dbx, local, dropbox_path)
+def upload(dbx, local: Path, dropbox_path: str, attempts=4):
+    import time
+    for i in range(attempts):
+        try:
+            _upload(dbx, local, dropbox_path)
+            break
+        except (dropbox.exceptions.ApiError, dropbox.exceptions.AuthError):
+            raise
+        except Exception as e:
+            if i == attempts - 1:
+                raise
+            log.warning("upload of %s failed (%s), retry in %ds", dropbox_path, type(e).__name__, 5 * (i + 1))
+            time.sleep(5 * (i + 1))
     size = local.stat().st_size
     got = dbx.files_get_metadata(dropbox_path).size
     log.info("uploaded %s (%.1f MB)", dropbox_path, got / 1e6)

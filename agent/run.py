@@ -289,17 +289,20 @@ def make_product(con, dbx, kfiles, product, today, slot):
             clip["plan"] = plan
         shutil.rmtree(work / "src", ignore_errors=True)
 
-        # ---- keep a copy for review
+        # ---- keep a copy for review (a failure here must not stop the posting)
         if config.DROPBOX_OUTPUT_PATH:
-            folder = f"{config.DROPBOX_OUTPUT_PATH.rstrip('/')}/{today}_{product}"
-            notes = []
-            for clip in clips:
-                dropbox_src.upload(dbx, clip["final"], f"{folder}/{clip['final'].name}")
-                said = " ".join(t for _, _, t in clip["transcript"])
-                notes.append(f"คลิป {clip['no']}  ({Path(clip['talk']['path']).name}, {clip['duration']:.0f} วิ)\n"
-                             f"แคปชั่น:\n{clip['plan'].get('caption', '')}\n\nคำพูด (ถอดเสียง): {said}\n")
-            (work / "captions.txt").write_text("\n-----\n".join(notes), encoding="utf-8")
-            dropbox_src.upload(dbx, work / "captions.txt", f"{folder}/captions.txt")
+            try:
+                folder = f"{config.DROPBOX_OUTPUT_PATH.rstrip('/')}/{today}_{product}"
+                notes = []
+                for clip in clips:
+                    dropbox_src.upload(dbx, clip["final"], f"{folder}/{clip['final'].name}")
+                    said = " ".join(t for _, _, t in clip["transcript"])
+                    notes.append(f"คลิป {clip['no']}  ({Path(clip['talk']['path']).name}, {clip['duration']:.0f} วิ)\n"
+                                 f"แคปชั่น:\n{clip['plan'].get('caption', '')}\n\nคำพูด (ถอดเสียง): {said}\n")
+                (work / "captions.txt").write_text("\n-----\n".join(notes), encoding="utf-8")
+                dropbox_src.upload(dbx, work / "captions.txt", f"{folder}/captions.txt")
+            except Exception as e:
+                log.warning("could not copy the clips to Dropbox for review (%s); posting anyway", e)
 
         # ---- Publisher
         ok = 0
