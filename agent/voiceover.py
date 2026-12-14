@@ -140,12 +140,13 @@ def used_combos(con, product):
 
 # ---------------------------------------------------------- hands footage --
 
-def pick_hands(con, product, need: float, run_reserved: set):
+def pick_hands(con, product, need: float, run_reserved: set, allow_broll=False):
     rows = con.execute("""
         SELECT g.id, g.source_id, g.start, g.end, s.path, s.width, s.height,
                (SELECT COUNT(*) FROM hand_uses h WHERE h.seg_id=g.id) AS uses
         FROM segments g JOIN sources s ON s.id=g.source_id
-        WHERE s.kind='hand' AND s.missing=0 AND s.product=? AND g.end-g.start >= 1.5""", (product,)).fetchall()
+        WHERE s.kind IN ('hand', ?) AND s.missing=0 AND s.product=? AND g.end-g.start >= 1.5""",
+        ("broll" if allow_broll else "hand", product)).fetchall()
     rows = [dict(r) for r in rows if r["id"] not in run_reserved]
     random.shuffle(rows)
     rows.sort(key=lambda r: r["uses"])
@@ -161,9 +162,10 @@ def pick_hands(con, product, need: float, run_reserved: set):
     return picked if total >= need else []
 
 
-def hands_seconds(con, product) -> float:
+def hands_seconds(con, product, allow_broll=False) -> float:
     r = con.execute("""SELECT COALESCE(SUM(MIN(g.end-g.start, ?)),0) FROM segments g JOIN sources s ON s.id=g.source_id
-                       WHERE s.kind='hand' AND s.missing=0 AND s.product=?""", (config.HAND_PIECE_MAX, product)).fetchone()
+                       WHERE s.kind IN ('hand', ?) AND s.missing=0 AND s.product=?""",
+                    (config.HAND_PIECE_MAX, "broll" if allow_broll else "hand", product)).fetchone()
     return float(r[0] or 0)
 
 
@@ -206,13 +208,14 @@ def _music_bed(lib_files, dbx, dur: float, work: Path, name: str):
     return out
 
 
-def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, sfx_files, run_reserved: set):
+def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, sfx_files, run_reserved: set,
+          allow_broll=False):
     """Make the main video of one voice-over clip. Returns a clip dict like the talking clips, or None."""
     snips = available_snips(con, product, channel_id, expired)
     if sum(s["end"] - s["start"] for s in snips) < config.VOICE_MIN_SECONDS:
         log.info("voice-over %s: not enough voice lines (%d)", product, len(snips))
         return None
-    if hands_seconds(con, product) < config.VOICE_MIN_SECONDS:
+    if hands_seconds(con, product, allow_broll) < config.VOICE_MIN_SECONDS:
         log.info("voice-over %s: not enough hands-on footage in %s/", product, config.HANDS_DIR_NAME)
         return None
     chosen = pick_voice(product, snips, used_combos(con, product), brief)
@@ -221,13 +224,15 @@ def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, 
     name = f"c{ci}"
     voice, transcript = _voice_track(chosen, fetch, work, name)
     vdur = render.duration_of(voice)
-    hands = pick_hands(con, product, vdur + 0.8, run_reserved)
+    hands = pick_hands(con, product, vdur + 0.8, run_reserved, allow_broll)
     if not hands:
         log.info("voice-over %s: hands-on footage too short for %.1fs", product, vdur)
         return None
     pieces = []
     for k, h in enumerate(hands):
         src = fetch(h["path"], f"hand{h['source_id']}")
+        if allow_broll:
+            log.info("preview: using %s (%s)", PurePosixPath(h["path"]).name, "งานมือ" if f"/{config.HANDS_DIR_NAME}/" in h["path"] else "ฟุตเทจในโฟลเดอร์สินค้า")
         p = work / f"{name}_h{k}.mp4"
         render.cut_piece(src, h["start"], h["start"] + h["len"], h["width"], h["height"], p, audio=False,
                          beauty=False)

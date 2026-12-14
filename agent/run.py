@@ -206,11 +206,11 @@ def text_layers(plan: dict, clip: dict, work: Path, name: str, items=()):
     return layers, tiles
 
 
-def make_product(con, dbx, kfiles, product, today, slot):
+def make_product(con, dbx, kfiles, product, today, slot, preview=False):
     """Make and schedule the clips of one product. slot = time of its first post. Returns True if any clip went out."""
     log.info("=== %s: posts from %s ===", product, slot.strftime("%Y-%m-%d %H:%M"))
     run_id = con.execute("INSERT INTO runs(run_date, started_at, product, status) VALUES (?,?,?,?)",
-                         (today, now_iso(), product, "running")).lastrowid
+                         (today, now_iso(), product, "preview" if preview else "running")).lastrowid
     con.commit()
     work = config.WORK_DIR / f"run{run_id}"
     work.mkdir(parents=True, exist_ok=True)
@@ -252,7 +252,7 @@ def make_product(con, dbx, kfiles, product, today, slot):
         def transcribe_source(row):
             return transcribe.transcribe(fetch(row["path"], f"talk{row['id']}"))
 
-        picked = planner.choose_talks(con, product, run_id, expired, transcribe_source)
+        picked = [] if preview else planner.choose_talks(con, product, run_id, expired, transcribe_source)
         talks = [t for t, _ in picked]
         source_transcripts = {t["id"]: segs for t, segs in picked}
         log.info("run %s: product=%s, %d talking clip(s)", run_id, product, len(talks))
@@ -309,14 +309,16 @@ def make_product(con, dbx, kfiles, product, today, slot):
                           "transcript": transcribe.remap(source_transcripts.get(t["id"]) or [], ranges)})
 
         # ---- voice-over clips fill the channels the talking clips cannot
-        if config.VOICEOVER_ON and len(clips) < config.CLIPS_PER_RUN and not config.PRODUCT_ONLY_TALK:
+        if (config.VOICEOVER_ON or preview) and len(clips) < config.CLIPS_PER_RUN and not config.PRODUCT_ONLY_TALK:
             try:
                 voiceover.ensure_snips(con, product, transcribe_source)
                 lines = planner.flag_lines(dbx, kfiles, product, config.BRIEF_FILE)
                 reserved = set()
-                for ci in range(len(clips) + 1, config.CLIPS_PER_RUN + 1):
-                    vo = voiceover.build(con, dbx, fetch, product, ci, config.BUFFER_CHANNEL_IDS[ci - 1], work, expired,
-                                         "\n".join(lines) if lines else None, kfiles.get(config.SFX_KEY, []), reserved)
+                last = 1 if preview else config.CLIPS_PER_RUN
+                for ci in range(len(clips) + 1, last + 1):
+                    vo = voiceover.build(con, dbx, fetch, product, ci, "preview" if preview else config.BUFFER_CHANNEL_IDS[ci - 1],
+                                         work, expired, "\n".join(lines) if lines else None, kfiles.get(config.SFX_KEY, []),
+                                         reserved, allow_broll=preview)
                     if not vo:
                         break
                     clips.append(vo)
@@ -379,7 +381,8 @@ def make_product(con, dbx, kfiles, product, today, slot):
         # ---- keep a copy for review (a failure here must not stop the posting)
         if config.DROPBOX_OUTPUT_PATH:
             try:
-                folder = f"{config.DROPBOX_OUTPUT_PATH.rstrip('/')}/{today}_{product}"
+                folder = (f"{config.DROPBOX_OUTPUT_PATH.rstrip('/')}/_ทดลอง/{today}_{product}_เสียงพากย์" if preview
+                          else f"{config.DROPBOX_OUTPUT_PATH.rstrip('/')}/{today}_{product}")
                 notes = []
                 for clip in clips:
                     dropbox_src.upload(dbx, clip["final"], f"{folder}/{clip['final'].name}")
@@ -390,6 +393,14 @@ def make_product(con, dbx, kfiles, product, today, slot):
                 dropbox_src.upload(dbx, work / "captions.txt", f"{folder}/captions.txt")
             except Exception as e:
                 log.warning("could not copy the clips to Dropbox for review (%s); posting anyway", e)
+
+        if preview:   # try-out only: nothing is posted and no footage or voice line counts as used
+            for clip in clips:
+                planner.release(con, run_id, clip["no"])
+            con.execute("UPDATE runs SET status='preview', note=? WHERE id=?", (f"{len(clips)} preview clip(s)", run_id))
+            con.commit()
+            log.info("preview ready: %s", ", ".join(c["final"].name for c in clips))
+            return True
 
         # ---- Publisher
         ok = 0
@@ -497,6 +508,10 @@ def main():
 
     done = [r["product"] for r in con.execute(
         "SELECT product FROM runs WHERE run_date=? AND status IN ('done','partial') ORDER BY id", (today,))]
+    if config.PREVIEW_VO:
+        for product in [x.strip() for x in config.PREVIEW_VO.split(",") if x.strip()]:
+            make_product(con, dbx, kfiles, product, today, first, preview=True)
+        return 0
     if config.SCRIPT_REQUEST:
         return script_request(con, dbx, kfiles)
     paused = planner.paused_products(dbx, kfiles)
