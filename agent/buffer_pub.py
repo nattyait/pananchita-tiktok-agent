@@ -56,14 +56,15 @@ def upload_video(path: Path) -> str:
     return asset_id
 
 
-def create_post(channel_id: str, text: str, asset_id: str, due_at: datetime) -> str:
+def create_post(channel_id: str, text: str, asset_id: str, due_at: datetime, cover_ms: int | None = None) -> str:
     q = """mutation($input: CreatePostInput!){ createPost(input:$input){
              __typename
              ... on PostActionSuccess { post { id dueAt } }
              ... on MutationError { message } } }"""
     inp = {"channelId": channel_id, "text": text, "schedulingType": config.BUFFER_SCHEDULING_TYPE,
            "mode": "customScheduled", "dueAt": due_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
-           "assets": [{"video": {"id": asset_id}}], "needsApproval": False, "source": "pananchita-tiktok-agent"}
+           "assets": [{"video": {"id": asset_id, **({"metadata": {"thumbnailOffset": int(cover_ms)}} if cover_ms else {})}}],
+           "needsApproval": False, "source": "pananchita-tiktok-agent"}
     res = gql(q, {"input": inp})["createPost"]
     if "post" not in res:
         raise RuntimeError(f"createPost failed: {res.get('message', res)}")

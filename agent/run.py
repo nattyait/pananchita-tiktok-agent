@@ -94,6 +94,18 @@ def add_crops(clip, plan, work: Path):
     return pics
 
 
+def cover_time_ms(layers, duration: float) -> int:
+    """Cover frame for TikTok: a moment where the headline header is on screen (never an
+    empty frame), a little after it appears; else the first caption; else 1.5 s in."""
+    heads = sorted((l for l in layers if l.get("kind") == "header"), key=lambda l: l["end"] - l["at"], reverse=True)
+    pick = heads[0] if heads else next((l for l in layers if l.get("kind") == "point"), None)
+    if pick:
+        t = pick["at"] + min(1.5, (pick["end"] - pick["at"]) / 2)
+    else:
+        t = 1.5
+    return int(max(0.3, min(t, duration - 0.3)) * 1000)
+
+
 def text_layers(plan: dict, clip: dict, work: Path, name: str, items=()):
     """Header (whenever it does not cover the face) + bottom captions + CTA + promo note.
     Returns (PNG layers, header video tiles)."""
@@ -288,6 +300,7 @@ def make_product(con, dbx, kfiles, product, today, slot):
             if len(items) < 2:
                 items += add_crops({**clip, "pictures": []}, plan, work)[: 2 - len(items)]
             layers, tiles = text_layers(plan, clip, work, name, items)
+            clip["cover_ms"] = cover_time_ms(layers, clip["duration"])
             zooms, sounds = effects(plan, clip["duration"], layers, lib)
             log.info("clip %d: %d text layers, %d header videos, %d zooms, %d sounds",
                      clip["no"], len(layers), len(tiles), len(zooms), len(sounds))
@@ -323,7 +336,7 @@ def make_product(con, dbx, kfiles, product, today, slot):
             channel = config.BUFFER_CHANNEL_IDS[ci - 1]
             try:
                 asset_id = buffer_pub.upload_video(clip["final"])
-                post_id = buffer_pub.create_post(channel, clip["plan"].get("caption", ""), asset_id, slot + timedelta(minutes=(ci - 1) * config.POST_GAP_MINUTES))
+                post_id = buffer_pub.create_post(channel, clip["plan"].get("caption", ""), asset_id, slot + timedelta(minutes=(ci - 1) * config.POST_GAP_MINUTES), clip.get("cover_ms"))
                 planner.mark_used(con, run_id, ci)
                 con.execute("INSERT INTO posts(run_id, clip_no, channel_id, asset_id, buffer_post_id, caption, overlay_json, created_at) VALUES (?,?,?,?,?,?,?,?)",
                             (run_id, ci, channel, asset_id, post_id, clip["plan"].get("caption", ""),
