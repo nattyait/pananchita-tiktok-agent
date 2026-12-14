@@ -189,4 +189,6 @@ CUTAWAY_MAX = float(env("CUTAWAY_MAX", "2.2"))   # full-screen product shot when
 AUTO_WB = env("AUTO_WB", "1") == "1"                  # neutralise yellow/blue light (gray world)
 WB_STRENGTH = float(env("WB_STRENGTH", "0.65"))
 SATURATION = float(env("SATURATION", "1.0"))          # was 1.08 (made warm light look yellow)
+LUMA_DIM = float(env("LUMA_DIM", "105"))       # average brightness at/below which the full brightening applies
+LUMA_BRIGHT = float(env("LUMA_BRIGHT", "150"))  # at/above this no brightening at all (already bright scene)
 

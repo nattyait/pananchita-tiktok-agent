@@ -39,20 +39,29 @@ def auto_wb(src: Path, ranges, samples=8):
     mean = px.mean(axis=0)
     gray = mean.mean()
     k = config.WB_STRENGTH
-    gains = [1 + k * (gray / max(m, 1) - 1) for m in mean]
-    gains = [min(max(g, 0.80), 1.25) for g in gains]
-    log.info("white balance: avg rgb %s -> gains %s", [round(float(m)) for m in mean], [round(g, 3) for g in gains])
-    return tuple(gains)
+    gains = [float(min(max(1 + k * (gray / max(m, 1) - 1), 0.80), 1.25)) for m in mean]
+    # exposure: brighten dim clips, leave bright ones alone (pushing them washes out and turns yellow)
+    luma = float(np.concatenate(acc).mean(axis=1).mean())
+    lo, hi = config.LUMA_DIM, config.LUMA_BRIGHT
+    f = min(max((hi - luma) / (hi - lo), 0.0), 1.0)          # 1 = dim clip, 0 = bright clip
+    look = {"gains": tuple(gains), "brightness": round(config.BRIGHTNESS * f, 3),
+            "gamma": round(1 + (config.GAMMA - 1) * f, 3), "luma": round(luma)}
+    log.info("colour: avg rgb %s, luma %d -> gains %s, brightness %.3f, gamma %.2f",
+             [round(float(m)) for m in mean], luma, [round(g, 3) for g in gains], look["brightness"], look["gamma"])
+    return look
 
 
 def _beauty(wb=None):
     """White balance, brighter, smoother skin, slightly slimmer (vertical stretch)."""
     parts = []
+    bright, gamma = config.BRIGHTNESS, config.GAMMA
     if wb:
-        parts.append(f"colorchannelmixer=rr={wb[0]:.3f}:gg={wb[1]:.3f}:bb={wb[2]:.3f}")
+        g = wb["gains"]
+        parts.append(f"colorchannelmixer=rr={g[0]:.3f}:gg={g[1]:.3f}:bb={g[2]:.3f}")
+        bright, gamma = wb["brightness"], wb["gamma"]
     if config.SLIM > 0:
         parts.append(f"scale={W}:{int(H * (1 + config.SLIM)) // 2 * 2},crop={W}:{H}")
-    parts.append(f"eq=brightness={config.BRIGHTNESS}:contrast=1.04:saturation={config.SATURATION}:gamma={config.GAMMA}")
+    parts.append(f"eq=brightness={bright}:contrast=1.04:saturation={config.SATURATION}:gamma={gamma}")
     if config.SMOOTH > 0:
         parts.append(f"bilateral=sigmaS=8:sigmaR={config.SMOOTH}:planes=1,unsharp=5:5:0.25")
     return "," + ",".join(parts)
