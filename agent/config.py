@@ -186,4 +186,7 @@ BROLL_RATIO_HIGH = float(env("BROLL_RATIO_HIGH", "0.60"))  # clips where the fac
 BROLL_GAP_HIGH = float(env("BROLL_GAP_HIGH", "2.0"))
 REDO_POST = env("REDO_POST", "")   # Buffer post id(s): re-make that clip with current rules and swap the video
 CUTAWAY_MAX = float(env("CUTAWAY_MAX", "2.2"))   # full-screen product shot when the face leaves no room for a box
+AUTO_WB = env("AUTO_WB", "1") == "1"                  # neutralise yellow/blue light (gray world)
+WB_STRENGTH = float(env("WB_STRENGTH", "0.65"))
+SATURATION = float(env("SATURATION", "1.0"))          # was 1.08 (made warm light look yellow)
 

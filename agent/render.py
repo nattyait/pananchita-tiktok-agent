@@ -1,4 +1,5 @@
 """Video Editor: build the main talking clip, cut inserts, lay inserts + text over it."""
+import logging
 import subprocess
 from pathlib import Path
 
@@ -7,26 +8,59 @@ from PIL import Image, ImageFilter, ImageOps
 from . import config
 
 W, H, FPS = config.WIDTH, config.HEIGHT, config.FPS
+log = logging.getLogger("render")
 
 
 def ff(args):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
 
 
-def _beauty():
-    """Brighter, a little warmer, smoother skin, slightly slimmer (vertical stretch)."""
+def auto_wb(src: Path, ranges, samples=8):
+    """Gray-world white balance gains (r, g, b) from a few frames, so warm indoor light does not
+    turn the clip yellow. Only mid-tones count; the correction is partial and clamped."""
+    import numpy as np
+    times = []
+    for s, e in ranges:
+        times += [s + (e - s) * f for f in (0.25, 0.75)]
+    times = times[:samples] or [1.0]
+    acc = []
+    for t in times:
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
+                              "-vf", "scale=96:170,format=rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
+        if len(raw) >= 96 * 170 * 3:
+            acc.append(np.frombuffer(raw[:96 * 170 * 3], np.uint8).reshape(-1, 3).astype(np.float32))
+    if not acc:
+        return None
+    px = np.concatenate(acc)
+    lum = px.mean(axis=1)
+    px = px[(lum > 40) & (lum < 225)]
+    if len(px) < 500:
+        return None
+    mean = px.mean(axis=0)
+    gray = mean.mean()
+    k = config.WB_STRENGTH
+    gains = [1 + k * (gray / max(m, 1) - 1) for m in mean]
+    gains = [min(max(g, 0.80), 1.25) for g in gains]
+    log.info("white balance: avg rgb %s -> gains %s", [round(float(m)) for m in mean], [round(g, 3) for g in gains])
+    return tuple(gains)
+
+
+def _beauty(wb=None):
+    """White balance, brighter, smoother skin, slightly slimmer (vertical stretch)."""
     parts = []
+    if wb:
+        parts.append(f"colorchannelmixer=rr={wb[0]:.3f}:gg={wb[1]:.3f}:bb={wb[2]:.3f}")
     if config.SLIM > 0:
         parts.append(f"scale={W}:{int(H * (1 + config.SLIM)) // 2 * 2},crop={W}:{H}")
-    parts.append(f"eq=brightness={config.BRIGHTNESS}:contrast=1.04:saturation=1.08:gamma={config.GAMMA}")
+    parts.append(f"eq=brightness={config.BRIGHTNESS}:contrast=1.04:saturation={config.SATURATION}:gamma={config.GAMMA}")
     if config.SMOOTH > 0:
         parts.append(f"bilateral=sigmaS=8:sigmaR={config.SMOOTH}:planes=1,unsharp=5:5:0.25")
     return "," + ",".join(parts)
 
 
-def _video_filter(src_w, src_h, beauty=False):
+def _video_filter(src_w, src_h, beauty=False, wb=None):
     portrait = src_h and src_w and (src_w / src_h) < 0.8
-    look = _beauty() if beauty else ""
+    look = _beauty(wb) if beauty else ""
     if portrait:
         return (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}{look},"
                 f"fps={FPS},setsar=1,format=yuv420p[v]")
@@ -40,10 +74,10 @@ ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-r", str(FPS)]
 
 
 def cut_piece(src: Path, start: float, end: float, src_w: int, src_h: int, out: Path, audio=True, fade=0.02,
-              beauty=False):
+              beauty=False, wb=None):
     dur = end - start
     args = ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(src)]
-    fc = _video_filter(src_w, src_h, beauty)
+    fc = _video_filter(src_w, src_h, beauty, wb)
     maps = ["-map", "[v]"]
     if audio:
         fade = min(fade, dur / 4)
@@ -68,9 +102,15 @@ def duration_of(path: Path) -> float:
 def build_main(src: Path, ranges, src_w, src_h, work: Path, name: str):
     """Join the speech ranges of one talking video. Returns (path, duration, junction times)."""
     parts, junctions, t = [], [], 0.0
+    wb = None
+    if config.BEAUTY_ON and config.AUTO_WB:
+        try:
+            wb = auto_wb(src, ranges)
+        except Exception as e:
+            log.warning("white balance skipped: %s", e)
     for i, (s, e) in enumerate(ranges):
         p = work / f"{name}_m{i:03d}.mp4"
-        cut_piece(src, s, e, src_w, src_h, p, audio=True, beauty=config.BEAUTY_ON)
+        cut_piece(src, s, e, src_w, src_h, p, audio=True, beauty=config.BEAUTY_ON, wb=wb)
         parts.append(p)
         t += duration_of(p)
         junctions.append(round(t, 3))
