@@ -171,7 +171,7 @@ VOICEOVER_ON = env("VOICEOVER_ON", "1") == "1"
 HANDS_DIR_NAME = env("HANDS_DIR_NAME", "งานมือ")            # <product>/งานมือ/: hands-on footage for voice-over clips
 HAND_SEG_MIN = float(env("HAND_SEG_MIN", "3.0"))
 HAND_SEG_MAX = float(env("HAND_SEG_MAX", "8.0"))
-HAND_PIECE_MAX = float(env("HAND_PIECE_MAX", "6.0"))         # longest hands-on shot in a clip
+HAND_PIECE_MAX = float(env("HAND_PIECE_MAX", "8.0"))         # longest hands-on shot in a clip
 VOICE_MIN_SECONDS = float(env("VOICE_MIN_SECONDS", "26"))
 VOICE_MAX_SECONDS = float(env("VOICE_MAX_SECONDS", "38"))
 VOICE_SNIP_MIN = float(env("VOICE_SNIP_MIN", "3.0"))

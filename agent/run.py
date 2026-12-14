@@ -503,6 +503,10 @@ def main():
     if not config.DRY_RUN and len(config.BUFFER_CHANNEL_IDS) < config.CLIPS_PER_RUN:
         raise SystemExit(f"BUFFER_CHANNEL_IDS needs {config.CLIPS_PER_RUN} channel ids")
 
+    # leftovers of earlier runs (failed runs keep their work folder for debugging) fill the volume
+    for old in list(config.WORK_DIR.glob("run*")) + [config.WORK_DIR / "index"]:
+        shutil.rmtree(old, ignore_errors=True)
+
     dbx = dropbox_src.client()
     kfiles = planner.sync_index(con, dbx)
 
