@@ -53,10 +53,34 @@ def _said_before(con, product, limit=12) -> list[str]:
     return out
 
 
-def _ask(api, who, product, n, kb, said, expired, already) -> list[dict]:
+PRELAUNCH = ("\nสินค้านี้ยังไม่วางขาย (คลิปถ่ายเก็บไว้ลงตอนเปิดตัว): เขียนแบบสินค้าใหม่/เพิ่งเปิดตัว "
+             "เช่น 'กลิ่นใหม่ล่าสุด', 'ออกใหม่' ห้ามระบุวันที่วางขาย ห้ามพูดว่า 'เร็วๆ นี้' หรือ 'รอก่อน' "
+             "เพราะคลิปจะลงตอนที่ของพร้อมขายแล้ว ปิดท้ายด้วยชวนกดตะกร้าตามปกติ "
+             "ถ้ามีหลายกลิ่น/หลายแบบ ให้กระจายบทให้ครบทุกกลิ่นเท่าๆ กัน และบอกในมุม (angle) ว่าบทนี้ของกลิ่นไหน")
+
+
+def _photos(con, dbx, product, limit=6) -> list[dict]:
+    """A few product photos so the scripts match what the product looks like."""
+    import base64
+    out = []
+    rows = con.execute("SELECT path, content_hash FROM images WHERE product=? AND missing=0 ORDER BY id LIMIT ?",
+                       (product, limit)).fetchall()
+    for r in rows:
+        try:
+            raw = knowledge._cached(dbx, r["path"], r["content_hash"] or r["path"].replace("/", "_"))
+            out.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                    "data": base64.standard_b64encode(knowledge._image_jpeg(raw)).decode()}})
+        except Exception as e:
+            log.info("photo skipped %s: %s", r["path"], e)
+    if out:
+        out.insert(0, {"type": "text", "text": f"รูปสินค้า {product}:"})
+    return out
+
+
+def _ask(api, who, product, n, kb, said, expired, already, prelaunch=False) -> list[dict]:
     content = list(kb)
     content.append({"type": "text", "text":
-                    f"สินค้า: {product}\nเขียนบทพูด {n} บท ไม่ซ้ำกัน"
+                    f"สินค้า: {product}\nเขียนบทพูด {n} บท ไม่ซ้ำกัน" + (PRELAUNCH if prelaunch else "")
                     + (f"\nโปรที่หมดแล้ว ห้ามพูดถึง: {', '.join(expired)}" if expired else "")
                     + ("\n\nคำพูดในคลิปที่เคยถ่ายไปแล้ว (ห้ามซ้ำมุม/ประโยคเปิด):\n- " + "\n- ".join(said) if said else "")
                     + ("\n\nประโยคเปิดที่เขียนไปแล้วในรอบนี้ (ห้ามซ้ำ):\n- " + "\n- ".join(already) if already else "")})
@@ -80,8 +104,10 @@ def _ask(api, who, product, n, kb, said, expired, already) -> list[dict]:
 
 def _format(product, scripts, info, who, today) -> str:
     out = [f"บทพูด {product}  ·  {len(scripts)} บท  ·  เขียนเมื่อ {today:%d/%m/%Y}",
-           f"คลิปพูดเหลือ {info['free']} · ต้องถ่ายเพิ่ม {info['short']}"
-           + (f" · คลิปไม่พอตั้งแต่ {info['runs_out_th']}" if info.get("runs_out_th") else ""),
+           ("สินค้ายังไม่เปิดตัว: ถ่ายเก็บไว้ น้องปันจะยังไม่โพสต์จนกว่าจะลบไฟล์ รอเปิดตัว.txt"
+            if info.get("prelaunch") else
+            f"คลิปพูดเหลือ {info['free']} · ต้องถ่ายเพิ่ม {info['short']}"
+            + (f" · คลิปไม่พอตั้งแต่ {info['runs_out_th']}" if info.get("runs_out_th") else "")),
            "",
            "วิธีถ่าย: แนวตั้ง · หน้าตรงกล้อง · ถือสินค้าให้เห็นชัด · พูด 30-45 วินาที",
            f"ไม่ต้องพูดตรงตามบทเป๊ะ ใช้คำของตัวเองได้ · 1 บท = 1 คลิป · ถ่ายเสร็จใส่ในโฟลเดอร์ {product} ได้เลย",
@@ -117,12 +143,15 @@ def write_all(con, dbx, kfiles, plan: dict, expired_by_product: dict, publish_id
     for product, info in todo:
         try:
             kb = brand_kb + knowledge.blocks(dbx, kfiles.get(product, []), f"ข้อมูลสินค้า: {product}")
+            if info.get("prelaunch") or not kfiles.get(product):
+                kb = kb + _photos(con, dbx, product)
             said = _said_before(con, product)
             expired = expired_by_product.get(product, [])
             scripts = []
             while len(scripts) < info["short"]:
                 n = min(MAX_PER_CALL, info["short"] - len(scripts))
-                scripts += _ask(api, who, product, n, kb, said, expired, [s["hook"] for s in scripts])
+                scripts += _ask(api, who, product, n, kb, said, expired, [s["hook"] for s in scripts],
+                                info.get("prelaunch", False))
             text = _format(product, scripts, info, who, today)
             dropbox_src.upload_text(dbx, text, f"{root}/{config.SCRIPTS_DIR_NAME}/{product}.txt")
             done.append((product, len(scripts), info.get("runs_out_th")))

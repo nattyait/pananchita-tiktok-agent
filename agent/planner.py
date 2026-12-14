@@ -300,5 +300,22 @@ def flag_lines(dbx, kfiles, product, file_name) -> list[str] | None:
 def paused_products(dbx, kfiles) -> set[str]:
     """Products with a สินค้าหมด.txt file: out of stock, no clips and no scripts for now."""
     return {p for p in kfiles if p and not p.startswith("__") and
-            flag_lines(dbx, kfiles, p, config.OUT_OF_STOCK_FILE) is not None}
+            (flag_lines(dbx, kfiles, p, config.OUT_OF_STOCK_FILE) is not None
+             or flag_lines(dbx, kfiles, p, config.HOLD_FILE) is not None)}
+
+
+def held_products(dbx, kfiles) -> set[str]:
+    """Pre-launch products (รอเปิดตัว.txt): footage is collected but nothing is posted yet."""
+    return {p for p in kfiles if p and not p.startswith("__") and
+            flag_lines(dbx, kfiles, p, config.HOLD_FILE) is not None}
+
+
+def new_products(con, kfiles) -> list[str]:
+    """Product folders that have info or photos but have never had a talking clip or a run."""
+    names = {p for p in kfiles if p and not p.startswith("_")}
+    names |= {r["product"] for r in con.execute("SELECT DISTINCT product FROM images WHERE missing=0")}
+    names -= {config.BRAND_KEY, config.SFX_KEY, config.BRAND_MEDIA_KEY}
+    old = {r["product"] for r in con.execute("SELECT DISTINCT product FROM sources WHERE kind='talk'")}
+    old |= {r["product"] for r in con.execute("SELECT DISTINCT product FROM runs")}
+    return sorted(n for n in names if n and not n.startswith("_") and n not in old)
 

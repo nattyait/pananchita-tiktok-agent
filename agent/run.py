@@ -367,6 +367,40 @@ def make_product(con, dbx, kfiles, product, today, slot):
 
 
 
+def script_request(con, dbx, kfiles):
+    """One-off: น้องคำ writes scripts on request (e.g. for a product before launch); no clips are made."""
+    from . import scriptwriter
+    held = planner.held_products(dbx, kfiles)
+    want = {}
+    for part in config.SCRIPT_REQUEST.split(","):
+        if "=" in part:
+            k, v = part.rsplit("=", 1)
+            want[k.strip()] = int(v)
+    targets = {}
+    if "new" in want:
+        new = planner.new_products(con, kfiles)
+        log.info("new products: %s", ", ".join(new) or "-")
+        if new:
+            each = -(-want.pop("new") // len(new))
+            for p in new:
+                targets[p] = each
+                if p not in held:   # nothing goes on TikTok before launch
+                    dropbox_src.upload_text(
+                        dbx, "สินค้ายังไม่เปิดตัว: น้องปันเก็บคลิปไว้ ยังไม่โพสต์\nลบไฟล์นี้เมื่อพร้อมขาย แล้วน้องปันจะเริ่มลงคลิป\n",
+                        f"{config.DROPBOX_ROOT.rstrip('/')}/{p}/{config.INFO_DIR_NAME}/{config.HOLD_FILE}")
+                    held.add(p)
+                    log.info("%s: marked pre-launch (%s)", p, config.HOLD_FILE)
+    targets.update(want)
+    plan = {p: {"short": n, "free": 0, "need": n, "runs_out": None, "runs_out_th": "",
+                "prelaunch": p in held} for p, n in targets.items() if n > 0}
+    if not plan:
+        log.warning("script request: nothing to write (%s)", config.SCRIPT_REQUEST)
+        return 1
+    expired = {p: planner.flag_lines(dbx, kfiles, p, config.EXPIRED_PROMO_FILE) or [] for p in plan}
+    scriptwriter.write_all(con, dbx, kfiles, plan, expired, buffer_pub.create_idea)
+    return 0
+
+
 def main():
     from PIL import features
     if not features.check("raqm"):
@@ -388,6 +422,8 @@ def main():
 
     done = [r["product"] for r in con.execute(
         "SELECT product FROM runs WHERE run_date=? AND status IN ('done','partial') ORDER BY id", (today,))]
+    if config.SCRIPT_REQUEST:
+        return script_request(con, dbx, kfiles)
     paused = planner.paused_products(dbx, kfiles)
     if paused:
         log.info("paused (สินค้าหมด): %s", ", ".join(sorted(paused)))

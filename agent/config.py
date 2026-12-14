@@ -159,3 +159,8 @@ SCRIPTWRITER_NAME = env("SCRIPTWRITER_NAME", "น้องคำ – Scriptwrite
 SCRIPTS_DIR_NAME = env("SCRIPTS_DIR_NAME", "_บทพูด")          # <root>/_บทพูด/<product>.txt
 OUT_OF_STOCK_FILE = env("OUT_OF_STOCK_FILE", "สินค้าหมด.txt")  # in <product>/ข้อมูลสินค้า/: pause the product
 SCRIPT_ONLY = env("SCRIPT_ONLY", "")   # comma-separated products: write scripts only for these (re-runs)
+HOLD_FILE = env("HOLD_FILE", "รอเปิดตัว.txt")   # in <product>/ข้อมูลสินค้า/: scripts yes, posting no (pre-launch)
+# one-off script request, then the run stops (no clips made): "new=20" = new products, 20 scripts shared;
+# or "สินค้า A=20,สินค้า B=10"
+SCRIPT_REQUEST = env("SCRIPT_REQUEST", "")
+
