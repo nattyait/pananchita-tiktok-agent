@@ -193,4 +193,7 @@ LUMA_DIM = float(env("LUMA_DIM", "105"))       # average brightness at/below whi
 LUMA_BRIGHT = float(env("LUMA_BRIGHT", "150"))  # at/above this no brightening at all (already bright scene)
 DARKEN_MAX = float(env("DARKEN_MAX", "0.04"))   # most a very bright scene is darkened
 CONTRAST = float(env("CONTRAST", "1.10"))   # a little more depth so the picture does not look washed out
+SKIN_LIFT = float(env("SKIN_LIFT", "0.045"))   # skin only, one shade lighter (0 = off)
+SKIN_CB = (77, 127)
+SKIN_CR = (135, 175)
 

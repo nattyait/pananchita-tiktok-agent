@@ -42,10 +42,30 @@ def auto_wb(src: Path, ranges, samples=8):
     gains = [float(min(max(1 + k * (gray / max(m, 1) - 1), 0.80), 1.25)) for m in mean]
     # exposure: brighten dim clips, leave bright ones alone (pushing them washes out and turns yellow)
     luma = float(np.concatenate(acc).mean(axis=1).mean())
+    face = None
+    try:
+        from PIL import Image as _I
+        from .smartcrop import _faces
+        boxes = []
+        for t in times[:4]:
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1", "-vf",
+                                  f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},scale=360:640,format=rgb24",
+                                  "-f", "rawvideo", "-"], capture_output=True).stdout
+            if len(raw) >= 360 * 640 * 3:
+                for b in _faces(_I.frombytes("RGB", (360, 640), raw[:360 * 640 * 3])) or []:
+                    boxes.append([v * 3 for v in b[:4]])
+        if boxes:
+            bx = sorted(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))[-1]
+            fw, fh = bx[2] - bx[0], bx[3] - bx[1]
+            # face + neck + shoulders/arms below it; skin colour decides inside this area
+            face = (int(max(0, bx[0] - fw * 1.2)), int(max(0, bx[1] - fh * 0.4)),
+                    int(min(W, bx[2] + fw * 1.2)), int(min(H, bx[3] + fh * 3.5)))
+    except Exception as e:
+        log.info("face area for skin tone skipped: %s", e)
     lo, hi = config.LUMA_DIM, config.LUMA_BRIGHT
     f = min(max((hi - luma) / (hi - lo), 0.0), 1.0)          # 1 = dim clip, 0 = bright clip
     over = max(0.0, luma - hi)                                # very bright scene: tone it down a touch
-    look = {"gains": tuple(gains), "brightness": round(config.BRIGHTNESS * f - min(config.DARKEN_MAX, over / 255 * 0.6), 3),
+    look = {"face": face, "gains": tuple(gains), "brightness": round(config.BRIGHTNESS * f - min(config.DARKEN_MAX, over / 255 * 0.6), 3),
             "gamma": round(1 + (config.GAMMA - 1) * f, 3), "luma": round(luma)}
     log.info("colour: avg rgb %s, luma %d -> gains %s, brightness %.3f, gamma %.2f",
              [round(float(m)) for m in mean], luma, [round(g, 3) for g in gains], look["brightness"], look["gamma"])
@@ -63,6 +83,25 @@ def _beauty(wb=None):
     if config.SLIM > 0:
         parts.append(f"scale={W}:{int(H * (1 + config.SLIM)) // 2 * 2},crop={W}:{H}")
     parts.append(f"eq=brightness={bright}:contrast={config.CONTRAST}:saturation={config.SATURATION}:gamma={gamma}")
+    if config.SKIN_LIFT > 0:
+        # one shade lighter on skin only: a soft mask (skin colour, and near the face when we know where
+        # it is) blends in a lighter, slightly less saturated copy, so skin brightens without turning yellow
+        q = f"{W // 4}:{H // 4}"
+        cb, cr = config.SKIN_CB, config.SKIN_CR
+        area = ""
+        if wb and wb.get("face"):
+            x0, y0, x1, y1 = (v // 4 for v in wb["face"])
+            area = f"*between(X,{x0},{x1})*between(Y,{y0},{y1})"
+        parts.append(
+            "format=yuv444p,split=3[sk0][sk1][sk2];"
+            f"[sk1]eq=brightness={config.SKIN_LIFT}:gamma=1.05:saturation=0.92[sklit];"
+            f"[sk2]scale={q},format=yuv444p,extractplanes=y+u+v[sky][sku][skv];"
+            f"[sku]lut=y='255*between(val,{cb[0]},{cb[1]})'[mu];[skv]lut=y='255*between(val,{cr[0]},{cr[1]})'[mv];"
+            "[sky]lut=y='255*gt(val,60)'[my];[mu][mv]blend=all_mode=multiply[muv];[muv][my]blend=all_mode=multiply,"
+            + (f"geq=lum='lum(X,Y){area}'," if area else "")
+            + f"boxblur=6,scale={W}:{H},"
+            "split=3[m1][m2][m3];[m1][m2][m3]mergeplanes=0x001020:yuv444p[skm];"
+            "[sk0][sklit][skm]maskedmerge")
     if config.SMOOTH > 0:
         parts.append(f"bilateral=sigmaS=8:sigmaR={config.SMOOTH}:planes=1,unsharp=5:5:0.25")
     return "," + ",".join(parts)
