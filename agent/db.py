@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from . import config
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS brand_media_tags (content_hash TEXT PRIMARY KEY, product TEXT);
 CREATE TABLE IF NOT EXISTS voice_snips (
     id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, product TEXT NOT NULL,
     start REAL NOT NULL, end REAL NOT NULL, text TEXT, visual_ref INTEGER DEFAULT 0,

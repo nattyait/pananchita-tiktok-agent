@@ -94,6 +94,55 @@ def add_crops(clip, plan, work: Path):
     return pics
 
 
+def matching_brand_media(con, dbx, kfiles, product, work):
+    """Brand-owner pictures for this product: ones showing this product first; else ones where she
+    holds no product. Never a picture of her holding a different product."""
+    from pathlib import PurePosixPath
+    media = sorted(kfiles.get(config.BRAND_MEDIA_KEY, []))
+    if not media:
+        return []
+    products = sorted({r["product"] for r in con.execute("SELECT DISTINCT product FROM sources WHERE missing=0")}
+                      | {p for p in kfiles if p and not p.startswith("_")})
+    tags, todo = {}, []
+    for path, chash in media:
+        rel = PurePosixPath(path).parts
+        folder = rel[-2] if len(rel) >= 2 else ""
+        if folder == config.BRAND_MEDIA_NO_PRODUCT_DIR:
+            tags[chash] = "none"
+            continue
+        if folder in products:
+            tags[chash] = folder
+            continue
+        row = con.execute("SELECT product FROM brand_media_tags WHERE content_hash=?", (chash,)).fetchone()
+        if row:
+            tags[chash] = row["product"]
+        else:
+            todo.append((path, chash))
+    if todo:
+        looks = []
+        for path, chash in todo:
+            local = knowledge._cached(dbx, path, chash)
+            if path.lower().endswith(config.VIDEO_EXTS):
+                frame = work / f"bm_{chash[:12]}.jpg"
+                try:
+                    dur = render.duration_of(local)
+                    render.ff(["-ss", f"{dur / 2:.2f}", "-i", str(local), "-frames:v", "1", str(frame)])
+                    local = frame
+                except Exception:
+                    pass
+            looks.append(local)
+        for (path, chash), got in zip(todo, content_editor.brand_media_products(looks, products)):
+            got = got if got in products or got == "none" else "other"
+            tags[chash] = got
+            con.execute("INSERT OR REPLACE INTO brand_media_tags(content_hash, product) VALUES (?,?)", (chash, got))
+            log.info("brand picture %s: %s", PurePosixPath(path).name, got)
+        con.commit()
+    same = [(p, h) for p, h in media if tags.get(h) == product]
+    plain = [(p, h) for p, h in media if tags.get(h) == "none"]
+    log.info("%s: brand pictures with this product %d, without a product %d", product, len(same), len(plain))
+    return same or plain
+
+
 def cover_time_ms(layers, duration: float) -> int:
     """Cover frame for TikTok: a moment where the headline header is on screen (never an
     empty frame), a little after it appears; else the first caption; else 1.5 s in."""
@@ -282,7 +331,7 @@ def make_product(con, dbx, kfiles, product, today, slot):
 
         # ---- header pictures: brand media (owner) + product footage loop / product photos
         header_used = set()
-        brand_media = sorted(kfiles.get(config.BRAND_MEDIA_KEY, []))
+        brand_media = matching_brand_media(con, dbx, kfiles, product, work)
         for clip in clips:
             items = []
             if brand_media:

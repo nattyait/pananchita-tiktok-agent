@@ -212,3 +212,38 @@ def read_promos(paths) -> list[str]:
             log.warning("could not read promotions on photos: %s", e)
         out += promos
     return out
+
+
+def brand_media_products(paths, products) -> list[str]:
+    """For each brand photo/video frame: which product the owner holds or shows.
+    Returns a product name from `products`, "none" (no product in view) or "other"."""
+    if not config.ANTHROPIC_API_KEY or not paths:
+        return ["other"] * len(paths)
+    api = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
+    names = ", ".join(products)
+    out = []
+    for i in range(0, len(paths), 10):
+        batch = paths[i:i + 10]
+        content = [{"type": "text", "text":
+                    f"รูปเจ้าของแบรนด์ต่อไปนี้ แต่ละรูปถือหรือโชว์สินค้าตัวไหน เลือกจากรายการ: {names}\n"
+                    "ถ้าไม่ได้ถือ/โชว์สินค้าใดๆ ตอบ \"none\" ถ้าถือสินค้าที่ไม่อยู่ในรายการหรือดูไม่ออก ตอบ \"other\"\n"
+                    "ตอบ JSON ล้วน: {\"products\": [\"...\", ...]} เรียงตามลำดับรูป จำนวนเท่ากับรูป"}]
+        for k, p in enumerate(batch, 1):
+            content.append({"type": "text", "text": f"รูป {k}:"})
+            try:
+                content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                            "data": base64.standard_b64encode(_jpeg(p, 640)).decode()}})
+            except Exception:
+                content.append({"type": "text", "text": "(เปิดรูปไม่ได้)"})
+        got_list = ["other"] * len(batch)
+        try:
+            msg = api.messages.create(model=config.CLAUDE_MODEL, max_tokens=8000,
+                                      messages=[{"role": "user", "content": content}])
+            text = "".join(b.text for b in msg.content if b.type == "text")
+            got = json.loads(text[text.index("{"): text.rindex("}") + 1]).get("products", [])
+            got_list = [str(x or "other") for x in got][:len(batch)] + ["other"] * max(0, len(batch) - len(got))
+        except Exception as e:
+            log.warning("could not read brand photos: %s", e)
+        out += got_list
+    return out
+

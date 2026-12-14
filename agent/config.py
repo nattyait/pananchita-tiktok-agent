@@ -180,4 +180,5 @@ VOICE_COOLDOWN_DAYS = int(env("VOICE_COOLDOWN_DAYS", "14"))  # a voice line is n
 VOICE_TRANSCRIBE_PER_RUN = int(env("VOICE_TRANSCRIBE_PER_RUN", "6"))
 MUSIC_VOLUME = float(env("MUSIC_VOLUME", "0.12"))           # music bed under the voice (_เสียงประกอบ/เพลง/)
 PRODUCT_ONLY_TALK = False
+BRAND_MEDIA_NO_PRODUCT_DIR = env("BRAND_MEDIA_NO_PRODUCT_DIR", "ไม่ถือสินค้า")  # _รูปแบรนด์/<สินค้า>/ or /ไม่ถือสินค้า/ overrides the AI tag
 
