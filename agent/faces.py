@@ -100,3 +100,47 @@ def header_windows(tops, header_bottom: int, duration: float, inserts=()):
             merged.append(w)
     merged = [(round(a, 2), round(min(b + step * 0.5, duration), 2)) for a, b in merged if b - a >= config.FACE_MIN_SHOW]
     return merged
+
+
+def text_only_windows(boxes, text_bottom: int, duration: float, full_windows):
+    """When the full header (pictures + text) must hide, the text alone may still show at the top:
+    it may cross hair/forehead but not reach the eyes (top 30% of the face box)."""
+    step = config.FACE_STEP
+
+    def in_full(t):
+        return any(a <= t < b for a, b in full_windows)
+
+    def text_ok(b):
+        return b is None or text_bottom + 8 <= b[1] + 0.30 * (b[3] - b[1])
+
+    samples = [(t, b) for t, b in boxes] or [(0.0, None)]
+    ok = [(t, (not in_full(t)) and text_ok(b)) for t, b in samples]
+    out, start = [], None
+    for t, good in ok + [(duration, False)]:
+        if good and start is None:
+            start = t
+        elif not good and start is not None:
+            out.append([start, min(t, duration)])
+            start = None
+    out = [(round(a, 2), round(min(b + step * 0.5, duration), 2)) for a, b in out if b - a >= config.FACE_MIN_SHOW]
+    # never overlap the full header
+    clean = []
+    for a, b in out:
+        for fa, fb in full_windows:
+            if fa < b and a < fb:
+                if fa <= a:
+                    a = max(a, fb)
+                else:
+                    b = min(b, fa)
+        if b - a >= config.FACE_MIN_SHOW:
+            clean.append((a, b))
+    return clean
+
+
+def high_face_share(boxes, limit_y: int) -> float:
+    """Share of the clip where the face reaches above limit_y (the full header area)."""
+    with_face = [b for _, b in boxes if b]
+    if not boxes:
+        return 0.0
+    return sum(1 for b in with_face if b[1] < limit_y) / len(boxes)
+

@@ -195,21 +195,22 @@ def reserve_talks(con, product, run_id):
 
 # ----------------------------------------------------------------- inserts --
 
-def plan_slots(duration: float, junctions: list[float]):
+def plan_slots(duration: float, junctions: list[float], ratio=None, gap=None):
     """Where to lay inserts over the main clip (output timeline). Prefer the jump cuts."""
     start_min, end_max = 2.5, duration - 3.0
-    budget = config.BROLL_RATIO * duration
+    budget = (ratio or config.BROLL_RATIO) * duration
+    gap = gap or config.BROLL_GAP
     cands = sorted({round(j, 2) for j in junctions if start_min <= j <= end_max - config.BROLL_MIN})
     # add evenly spaced spots so long uncut stretches also get covered
     t = start_min
     while t <= end_max - config.BROLL_MIN:
         if all(abs(t - c) > 2.0 for c in cands):
             cands.append(round(t, 2))
-        t += 5.0
+        t += 3.5 if ratio else 5.0
     cands.sort()
     slots, last_end, used = [], -99.0, 0.0
     for c in cands:
-        if c - last_end < config.BROLL_GAP:
+        if c - last_end < gap:
             continue
         length = round(random.uniform(config.BROLL_MIN, config.BROLL_MAX), 2)
         length = min(length, end_max - c)

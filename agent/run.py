@@ -146,7 +146,8 @@ def matching_brand_media(con, dbx, kfiles, product, work):
 def cover_time_ms(layers, duration: float) -> int:
     """Cover frame for TikTok: a moment where the headline header is on screen (never an
     empty frame), a little after it appears; else the first caption; else 1.5 s in."""
-    heads = sorted((l for l in layers if l.get("kind") == "header"), key=lambda l: l["end"] - l["at"], reverse=True)
+    heads = sorted((l for l in layers if l.get("kind") == "header"), key=lambda l: l["end"] - l["at"], reverse=True) \
+        or sorted((l for l in layers if l.get("kind") == "header_text"), key=lambda l: l["end"] - l["at"], reverse=True)
     pick = heads[0] if heads else next((l for l in layers if l.get("kind") == "point"), None)
     if pick:
         t = pick["at"] + min(1.5, (pick["end"] - pick["at"]) / 2)
@@ -172,6 +173,15 @@ def text_layers(plan: dict, clip: dict, work: Path, name: str, items=()):
             log.info("%s: header hidden %.1fs to keep the face clear", name, hidden)
         for a, b in wins:
             layers.append({"png": p, "at": a, "end": b, "kind": "header"})
+        # where the pictures must go, keep the words at the top (no empty top part)
+        tp, tbottom, _ = overlay.header(headline, plan.get("subline"), plan.get("benefits"), [],
+                                        work / f"{name}_header_text.png", top=True)
+        if tp and clip.get("boxes"):
+            twins = faces.text_only_windows(clip["boxes"], tbottom, duration, wins)
+            for a, b in twins:
+                layers.append({"png": tp, "at": a, "end": b, "kind": "header_text"})
+            if twins:
+                log.info("%s: text-only header %.1fs", name, sum(b - a for a, b in twins))
         for k, (x, y, w, h, item) in enumerate(slots):
             tile = work / f"{name}_tile{k}.mp4"
             try:
@@ -279,7 +289,13 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False):
             main_file, dur, junctions = render.build_main(src, ranges, t["width"], t["height"], work, name)
             log.info("clip %d: %s  %.1fs -> %.1fs (%d cuts)", ci, Path(t["path"]).name, t["duration"], dur, len(junctions))
             boxes = faces.face_boxes(main_file, dur)
-            slots = planner.plan_slots(dur, junctions)
+            full_header_bottom = config.HEADER_TOP + config.HEADER_IMG_H + 22 + 190 + config.FACE_MARGIN
+            high = faces.high_face_share(boxes, full_header_bottom)
+            busy = high > 0.4   # header pictures hidden most of the time: fill the frame with more inserts
+            slots = planner.plan_slots(dur, junctions, config.BROLL_RATIO_HIGH if busy else None,
+                                       config.BROLL_GAP_HIGH if busy else None)
+            if busy:
+                log.info("clip %d: face high %.0f%% of the time -> more inserts (%d slots)", ci, high * 100, len(slots))
             plan = planner.fill_slots(con, product, run_id, ci, slots, used_images)
             if len(plan) < len(slots):
                 log.info("clip %d: %d of %d insert slots filled (not enough unused footage/photos)", ci, len(plan), len(slots))

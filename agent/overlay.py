@@ -147,7 +147,7 @@ def _rounded_bottom(im, radius):
     return im
 
 
-def header(headline, subline, benefits, images, out: Path):
+def header(headline, subline, benefits, images, out: Path, top=False):
     """images: up to 2 items, each a path (photo) or {"video": path} (slot left empty for a looping video).
     Returns (PNG path, bottom y, video slots [(x, y, w, h, item)]) or (None, 0, [])."""
     if not (headline or subline or benefits or images):
@@ -176,7 +176,7 @@ def header(headline, subline, benefits, images, out: Path):
             x += iw + gap
         y += ih + 22
     else:
-        y = config.HOOK_Y - 110
+        y = config.HEADER_TOP + 6 if top else config.HOOK_Y - 110
     d = ImageDraw.Draw(layer)
     for text, font_name, size, min_size, lead in (
             (headline, config.FONT_HEADLINE, config.HEADLINE_SIZE, 54, 1.05),
