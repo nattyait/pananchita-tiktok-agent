@@ -378,10 +378,11 @@ def script_request(con, dbx, kfiles):
             want[k.strip()] = int(v)
     targets = {}
     if "new" in want:
+        total = want.pop("new")
         new = planner.new_products(con, kfiles)
         log.info("new products: %s", ", ".join(new) or "-")
         if new:
-            each = -(-want.pop("new") // len(new))
+            each = -(-total // len(new))
             for p in new:
                 targets[p] = each
                 if p not in held:   # nothing goes on TikTok before launch

@@ -311,11 +311,11 @@ def held_products(dbx, kfiles) -> set[str]:
 
 
 def new_products(con, kfiles) -> list[str]:
-    """Product folders that have info or photos but have never had a talking clip or a run."""
+    """Product folders that have never been posted (no run yet), even if clips are already in."""
     names = {p for p in kfiles if p and not p.startswith("_")}
     names |= {r["product"] for r in con.execute("SELECT DISTINCT product FROM images WHERE missing=0")}
+    names |= {r["product"] for r in con.execute("SELECT DISTINCT product FROM sources WHERE missing=0")}
     names -= {config.BRAND_KEY, config.SFX_KEY, config.BRAND_MEDIA_KEY}
-    old = {r["product"] for r in con.execute("SELECT DISTINCT product FROM sources WHERE kind='talk'")}
-    old |= {r["product"] for r in con.execute("SELECT DISTINCT product FROM runs")}
+    old = {r["product"] for r in con.execute("SELECT DISTINCT product FROM runs WHERE status IN ('done','partial')")}
     return sorted(n for n in names if n and not n.startswith("_") and n not in old)
 
