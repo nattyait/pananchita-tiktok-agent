@@ -96,6 +96,7 @@ PICK_SYSTEM = """คุณเป็นคนตัดต่อเสียงพ
 - ความยาวรวม {lo}-{hi} วินาที
 - ห้ามเลือกประโยคที่ขาดกลางคัน ฟังไม่จบ หรืออ้างถึงภาพ ("อันนี้", "ตรงนี้")
 - ห้ามเลือกประโยคพูดซ้ำความหมายเดียวกัน
+- ห้ามเลือกประโยคที่ฟังแล้วไม่มั่นใจหรือลบ เช่น "ไม่รู้ยังมีไหม", "ไม่แน่ใจ", "หมดแล้ว", ประโยคบ่น หรือพูดกับคนหลังกล้อง
 - ไม่ให้เลือกชุดเดียวกับชุดที่เคยใช้ (มีให้ดู) ต้องต่างกันอย่างน้อยครึ่งหนึ่ง
 ตอบ JSON ล้วน: {{"ids":[...ตามลำดับ], "reason":"..."}}"""
 
@@ -142,14 +143,14 @@ def used_combos(con, product):
 
 def pick_hands(con, product, need: float, run_reserved: set, allow_broll=False):
     rows = con.execute("""
-        SELECT g.id, g.source_id, g.start, g.end, s.path, s.width, s.height,
+        SELECT g.id, g.source_id, g.start, g.end, s.path, s.width, s.height, s.kind,
                (SELECT COUNT(*) FROM hand_uses h WHERE h.seg_id=g.id) AS uses
         FROM segments g JOIN sources s ON s.id=g.source_id
         WHERE s.kind IN ('hand', ?) AND s.missing=0 AND s.product=? AND g.end-g.start >= 1.5""",
         ("broll" if allow_broll else "hand", product)).fetchall()
     rows = [dict(r) for r in rows if r["id"] not in run_reserved]
     random.shuffle(rows)
-    rows.sort(key=lambda r: r["uses"])
+    rows.sort(key=lambda r: (r["kind"] != "hand", r["uses"]))
     picked, total, last_src = [], 0.0, None
     pool = list(rows)
     while pool and total < need:

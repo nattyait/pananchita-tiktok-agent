@@ -80,8 +80,11 @@ def blocks(dbx, files, title: str) -> list[dict]:
         return []
     out = [{"type": "text", "text": f"===== {title} ====="}]
     n_img, n_chars = 0, 0
+    control = {config.OUT_OF_STOCK_FILE, config.HOLD_FILE, config.EXPIRED_PROMO_FILE}
     for path, chash in sorted(files):
         name = PurePosixPath(path).name
+        if name in control:   # switches for the team (stock, launch, promos), not product information
+            continue
         ext = PurePosixPath(path).suffix.lower()
         try:
             if ext in TEXT or ext == ".docx":
