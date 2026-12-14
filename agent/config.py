@@ -163,4 +163,6 @@ HOLD_FILE = env("HOLD_FILE", "รอเปิดตัว.txt")   # in <product>
 # one-off script request, then the run stops (no clips made): "new=20" = new products, 20 scripts shared;
 # or "สินค้า A=20,สินค้า B=10"
 SCRIPT_REQUEST = env("SCRIPT_REQUEST", "")
+BRIEF_FILE = env("BRIEF_FILE", "บรีฟบทพูด.txt")   # in <product>/ข้อมูลสินค้า/: owner's script brief, overrides style rules
+SCRIPT_BRIEF = env("SCRIPT_BRIEF", "")          # one-off: text saved as BRIEF_FILE for the products in SCRIPT_REQUEST
 

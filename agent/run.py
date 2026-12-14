@@ -392,8 +392,14 @@ def script_request(con, dbx, kfiles):
                     held.add(p)
                     log.info("%s: marked pre-launch (%s)", p, config.HOLD_FILE)
     targets.update(want)
+    if config.SCRIPT_BRIEF:
+        for p in targets:
+            dropbox_src.upload_text(dbx, config.SCRIPT_BRIEF.replace("\\n", "\n") + "\n",
+                                    f"{config.DROPBOX_ROOT.rstrip('/')}/{p}/{config.INFO_DIR_NAME}/{config.BRIEF_FILE}")
+            log.info("%s: brief saved (%s)", p, config.BRIEF_FILE)
     plan = {p: {"short": n, "free": 0, "need": n, "runs_out": None, "runs_out_th": "",
-                "prelaunch": p in held} for p, n in targets.items() if n > 0}
+                "prelaunch": p in held, "brief": config.SCRIPT_BRIEF.replace("\\n", "\n") or None}
+            for p, n in targets.items() if n > 0}
     if not plan:
         log.warning("script request: nothing to write (%s)", config.SCRIPT_REQUEST)
         return 1

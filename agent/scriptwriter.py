@@ -77,10 +77,16 @@ def _photos(con, dbx, product, limit=6) -> list[dict]:
     return out
 
 
-def _ask(api, who, product, n, kb, said, expired, already, prelaunch=False) -> list[dict]:
+BRIEF = ("\n\nบรีฟจากเจ้าของแบรนด์สำหรับสินค้านี้ (สำคัญที่สุด ทำตามบรีฟนี้ก่อนกฎทั่วไป "
+         "รวมถึงเรื่องราคา/ความเร่งด่วนที่บรีฟให้พูดได้ ทุกบทต้องมีองค์ประกอบในบรีฟครบ แต่เรียงคำและเปิดเรื่องต่างกัน "
+         "ความยาวพูดยืดได้ถึง 60 วินาทีถ้าจำเป็น):\n")
+
+
+def _ask(api, who, product, n, kb, said, expired, already, prelaunch=False, brief=None) -> list[dict]:
     content = list(kb)
     content.append({"type": "text", "text":
                     f"สินค้า: {product}\nเขียนบทพูด {n} บท ไม่ซ้ำกัน" + (PRELAUNCH if prelaunch else "")
+                    + (BRIEF + brief if brief else "")
                     + (f"\nโปรที่หมดแล้ว ห้ามพูดถึง: {', '.join(expired)}" if expired else "")
                     + ("\n\nคำพูดในคลิปที่เคยถ่ายไปแล้ว (ห้ามซ้ำมุม/ประโยคเปิด):\n- " + "\n- ".join(said) if said else "")
                     + ("\n\nประโยคเปิดที่เขียนไปแล้วในรอบนี้ (ห้ามซ้ำ):\n- " + "\n- ".join(already) if already else "")})
@@ -146,12 +152,15 @@ def write_all(con, dbx, kfiles, plan: dict, expired_by_product: dict, publish_id
             if info.get("prelaunch") or not kfiles.get(product):
                 kb = kb + _photos(con, dbx, product)
             said = _said_before(con, product)
+            from . import planner
+            brief_lines = planner.flag_lines(dbx, kfiles, product, config.BRIEF_FILE)
+            brief = info.get("brief") or ("\n".join(brief_lines) if brief_lines else None)
             expired = expired_by_product.get(product, [])
             scripts = []
             while len(scripts) < info["short"]:
                 n = min(MAX_PER_CALL, info["short"] - len(scripts))
                 scripts += _ask(api, who, product, n, kb, said, expired, [s["hook"] for s in scripts],
-                                info.get("prelaunch", False))
+                                info.get("prelaunch", False), brief)
             text = _format(product, scripts, info, who, today)
             dropbox_src.upload_text(dbx, text, f"{root}/{config.SCRIPTS_DIR_NAME}/{product}.txt")
             done.append((product, len(scripts), info.get("runs_out_th")))
