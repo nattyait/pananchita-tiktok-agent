@@ -65,7 +65,7 @@ def auto_wb(src: Path, ranges, samples=8):
     lo, hi = config.LUMA_DIM, config.LUMA_BRIGHT
     f = min(max((hi - luma) / (hi - lo), 0.0), 1.0)          # 1 = dim clip, 0 = bright clip
     over = max(0.0, luma - hi)                                # very bright scene: tone it down a touch
-    look = {"face": face, "gains": tuple(gains), "brightness": round(config.BRIGHTNESS * f - min(config.DARKEN_MAX, over / 255 * 0.6), 3),
+    look = {"face": face, "skin": round(config.SKIN_LIFT * (0.5 + 0.5 * f), 3), "gains": tuple(gains), "brightness": round(config.BRIGHTNESS * f - min(config.DARKEN_MAX, over / 255 * 0.6), 3),
             "gamma": round(1 + (config.GAMMA - 1) * f, 3), "luma": round(luma)}
     log.info("colour: avg rgb %s, luma %d -> gains %s, brightness %.3f, gamma %.2f",
              [round(float(m)) for m in mean], luma, [round(g, 3) for g in gains], look["brightness"], look["gamma"])
@@ -94,7 +94,7 @@ def _beauty(wb=None):
             area = f"*between(X,{x0},{x1})*between(Y,{y0},{y1})"
         parts.append(
             "format=yuv444p,split=3[sk0][sk1][sk2];"
-            f"[sk1]eq=brightness={config.SKIN_LIFT}:gamma=1.05:saturation=0.92[sklit];"
+            f"[sk1]eq=brightness={(wb or {}).get('skin', config.SKIN_LIFT)}:gamma=1.04:saturation=0.94[sklit];"
             f"[sk2]scale={q},format=yuv444p,extractplanes=y+u+v[sky][sku][skv];"
             f"[sku]lut=y='255*between(val,{cb[0]},{cb[1]})'[mu];[skv]lut=y='255*between(val,{cr[0]},{cr[1]})'[mv];"
             "[sky]lut=y='255*gt(val,60)'[my];[mu][mv]blend=all_mode=multiply[muv];[muv][my]blend=all_mode=multiply,"
