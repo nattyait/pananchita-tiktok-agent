@@ -185,4 +185,5 @@ PREVIEW_VO = env("PREVIEW_VO", "")   # "สินค้า,สินค้า": 
 BROLL_RATIO_HIGH = float(env("BROLL_RATIO_HIGH", "0.60"))  # clips where the face is high (header pictures hidden)
 BROLL_GAP_HIGH = float(env("BROLL_GAP_HIGH", "2.0"))
 REDO_POST = env("REDO_POST", "")   # Buffer post id(s): re-make that clip with current rules and swap the video
+CUTAWAY_MAX = float(env("CUTAWAY_MAX", "2.2"))   # full-screen product shot when the face leaves no room for a box
 

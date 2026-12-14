@@ -306,21 +306,27 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False, redo=Non
             for k, ins in enumerate(plan):
                 spot = next(((x, y, sz) for sz in pip_sizes for x, y in pip_spots(sz)
                              if faces.clear_of_face(boxes, (x, y, x + sz, y + sz), ins["at"], ins["end"])), None)
+                cut = False
+                if spot is None and busy:   # big face, no room for a box: cut away full screen for a moment
+                    ins["end"] = round(min(ins["end"], ins["at"] + config.CUTAWAY_MAX), 2)
+                    spot, cut = (0, 0, None), True
                 if spot is None:   # every spot would cover the face: skip, give the footage back
                     log.info("clip %d: insert at %.1fs skipped (every spot covers the face)", ci, ins["at"])
                     planner.release_one(con, ins)
                     continue
                 x, y, sz = spot
+                bw, bh = (render.W, render.H) if cut else (sz, sz)
                 piece = work / f"{name}_ins{k}.mp4"
                 if ins["kind"] == "video":
                     bsrc = fetch(ins["path"], f"broll{ins['source_id']}")
-                    render.box_video(bsrc, ins["start"], ins["end"] - ins["at"], sz, sz, piece)
+                    render.box_video(bsrc, ins["start"], ins["end"] - ins["at"], bw, bh, piece)
                 else:
                     img = knowledge._cached(dbx, ins["path"], ins["content_hash"])
-                    render.box_photo(img, ins["end"] - ins["at"], sz, sz, piece)
+                    render.box_photo(img, ins["end"] - ins["at"], bw, bh, piece)
                 inserts.append({"file": piece, "at": ins["at"], "end": ins["end"], "kind": ins["kind"], "path": ins["path"],
-                                "x": x, "y": y, "mask": masks[sz],
-                                "frame": render.box_frame(x, y, sz, sz, work / f"{name}_frame{k}.png"),
+                                "x": x, "y": y, "mask": None if cut else masks[sz],
+                                "frame": None if cut else render.box_frame(x, y, sz, sz, work / f"{name}_frame{k}.png"),
+                                "cutaway": cut,
                                 "content_hash": ins.get("content_hash")})
             log.info("clip %d: %d insert boxes (%s)", ci, len(inserts), ", ".join(f"{i['kind']}@{i['at']:.1f}" for i in inserts))
             clips.append({"no": ci, "talk": t, "main": main_file, "duration": dur, "inserts": inserts, "boxes": boxes,
