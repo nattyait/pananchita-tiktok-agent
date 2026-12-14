@@ -12,6 +12,14 @@ from datetime import datetime, timezone
 from . import config
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS voice_snips (
+    id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, product TEXT NOT NULL,
+    start REAL NOT NULL, end REAL NOT NULL, text TEXT, visual_ref INTEGER DEFAULT 0,
+    UNIQUE(source_id, start)
+);
+CREATE TABLE IF NOT EXISTS voice_uses (snip_id INTEGER, channel_id TEXT, run_id INTEGER, clip_no INTEGER, used_at TEXT);
+CREATE TABLE IF NOT EXISTS hand_uses (seg_id INTEGER, run_id INTEGER, clip_no INTEGER, used_at TEXT);
+CREATE TABLE IF NOT EXISTS vo_combos (product TEXT, combo TEXT, UNIQUE(product, combo));
 CREATE TABLE IF NOT EXISTS sources (
     id INTEGER PRIMARY KEY,
     path TEXT UNIQUE NOT NULL,

@@ -166,3 +166,18 @@ SCRIPT_REQUEST = env("SCRIPT_REQUEST", "")
 BRIEF_FILE = env("BRIEF_FILE", "บรีฟบทพูด.txt")   # in <product>/ข้อมูลสินค้า/: owner's script brief, overrides style rules
 SCRIPT_BRIEF = env("SCRIPT_BRIEF", "")          # one-off: text saved as BRIEF_FILE for the products in SCRIPT_REQUEST
 
+# Voice-over clips (fill channels when talking clips run short)
+VOICEOVER_ON = env("VOICEOVER_ON", "1") == "1"
+HANDS_DIR_NAME = env("HANDS_DIR_NAME", "งานมือ")            # <product>/งานมือ/: hands-on footage for voice-over clips
+HAND_SEG_MIN = float(env("HAND_SEG_MIN", "3.0"))
+HAND_SEG_MAX = float(env("HAND_SEG_MAX", "8.0"))
+HAND_PIECE_MAX = float(env("HAND_PIECE_MAX", "6.0"))         # longest hands-on shot in a clip
+VOICE_MIN_SECONDS = float(env("VOICE_MIN_SECONDS", "26"))
+VOICE_MAX_SECONDS = float(env("VOICE_MAX_SECONDS", "38"))
+VOICE_SNIP_MIN = float(env("VOICE_SNIP_MIN", "3.0"))
+VOICE_SNIP_MAX = float(env("VOICE_SNIP_MAX", "10.0"))
+VOICE_COOLDOWN_DAYS = int(env("VOICE_COOLDOWN_DAYS", "14"))  # a voice line is not reused on the same channel within N days
+VOICE_TRANSCRIBE_PER_RUN = int(env("VOICE_TRANSCRIBE_PER_RUN", "6"))
+MUSIC_VOLUME = float(env("MUSIC_VOLUME", "0.12"))           # music bed under the voice (_เสียงประกอบ/เพลง/)
+PRODUCT_ONLY_TALK = False
+

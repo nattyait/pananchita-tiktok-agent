@@ -15,7 +15,7 @@ from pathlib import Path
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-from . import (buffer_pub, config, content_editor, dropbox_src, faces, hashtags, knowledge, overlay, planner, render,
+from . import (buffer_pub, config, content_editor, dropbox_src, faces, hashtags, knowledge, overlay, planner, render, voiceover,
                report, sfx, transcribe)
 from .db import connect, now_iso
 from .footage import keep_ranges, trim_edges
@@ -207,12 +207,6 @@ def make_product(con, dbx, kfiles, product, today, slot):
         talks = [t for t, _ in picked]
         source_transcripts = {t["id"]: segs for t, segs in picked}
         log.info("run %s: product=%s, %d talking clip(s)", run_id, product, len(talks))
-        if not talks:
-            msg = f"{product}: ไม่มีคลิปพูดที่ใช้ได้ (ที่เหลือพูดถึงโปรที่หมดแล้ว หรือใช้ไปแล้ว)"
-            log.warning(msg)
-            con.execute("UPDATE runs SET status='exhausted', note=? WHERE id=?", (msg, run_id))
-            con.commit()
-            return False
         if len(talks) < config.CLIPS_PER_RUN:
             log.warning("only %d talking clip(s) left for %s", len(talks), product)
 
@@ -265,6 +259,27 @@ def make_product(con, dbx, kfiles, product, today, slot):
                           "frames": render.extract_frames(main_file, 8, work / f"frames{ci}", dur),
                           "transcript": transcribe.remap(source_transcripts.get(t["id"]) or [], ranges)})
 
+        # ---- voice-over clips fill the channels the talking clips cannot
+        if config.VOICEOVER_ON and len(clips) < config.CLIPS_PER_RUN and not config.PRODUCT_ONLY_TALK:
+            try:
+                voiceover.ensure_snips(con, product, transcribe_source)
+                lines = planner.flag_lines(dbx, kfiles, product, config.BRIEF_FILE)
+                reserved = set()
+                for ci in range(len(clips) + 1, config.CLIPS_PER_RUN + 1):
+                    vo = voiceover.build(con, dbx, fetch, product, ci, config.BUFFER_CHANNEL_IDS[ci - 1], work, expired,
+                                         "\n".join(lines) if lines else None, kfiles.get(config.SFX_KEY, []), reserved)
+                    if not vo:
+                        break
+                    clips.append(vo)
+            except Exception:
+                log.exception("voice-over clips for %s failed; posting the talking clips only", product)
+        if not clips:
+            msg = f"{product}: ไม่มีคลิปพูดที่ใช้ได้ และทำคลิปเสียงพากย์ไม่ได้ (ขาดประโยคเสียงหรือฟุตเทจงานมือ)"
+            log.warning(msg)
+            con.execute("UPDATE runs SET status='exhausted', note=? WHERE id=?", (msg, run_id))
+            con.commit()
+            return False
+
         # ---- header pictures: brand media (owner) + product footage loop / product photos
         header_used = set()
         brand_media = sorted(kfiles.get(config.BRAND_MEDIA_KEY, []))
@@ -302,6 +317,8 @@ def make_product(con, dbx, kfiles, product, today, slot):
             layers, tiles = text_layers(plan, clip, work, name, items)
             clip["cover_ms"] = cover_time_ms(layers, clip["duration"])
             zooms, sounds = effects(plan, clip["duration"], layers, lib)
+            if clip.get("music"):
+                sounds.append({"file": clip["music"], "at": 0.0, "volume": config.MUSIC_VOLUME})
             log.info("clip %d: %d text layers, %d header videos, %d zooms, %d sounds",
                      clip["no"], len(layers), len(tiles), len(zooms), len(sounds))
             clip["final"] = work / f"{today}_{product}_{clip['no']}.mp4"
@@ -338,6 +355,8 @@ def make_product(con, dbx, kfiles, product, today, slot):
                 asset_id = buffer_pub.upload_video(clip["final"])
                 post_id = buffer_pub.create_post(channel, clip["plan"].get("caption", ""), asset_id, slot + timedelta(minutes=(ci - 1) * config.POST_GAP_MINUTES), clip.get("cover_ms"))
                 planner.mark_used(con, run_id, ci)
+                if clip.get("vo"):
+                    voiceover.commit(con, clip, run_id, channel)
                 con.execute("INSERT INTO posts(run_id, clip_no, channel_id, asset_id, buffer_post_id, caption, overlay_json, created_at) VALUES (?,?,?,?,?,?,?,?)",
                             (run_id, ci, channel, asset_id, post_id, clip["plan"].get("caption", ""),
                              json.dumps(clip["plan"], ensure_ascii=False), now_iso()))
@@ -469,6 +488,10 @@ def main():
     if low and not config.DRY_RUN:
         buffer_pub.create_idea("⚠️ คลิปพูดใกล้หมด",
                                "สินค้าที่เหลือคลิปพูดไม่ถึง 3: " + ", ".join(f"{p} ({st[p]['talk']})" for p in low))
+    try:
+        voiceover.retire_used_hands(con, dbx)
+    except Exception as e:
+        log.warning("moving used hands-on files failed: %s", e)
     report.publish(con, dbx)
     report.weekly(con, dbx, today, buffer_pub.create_idea, kfiles)
     if failed:

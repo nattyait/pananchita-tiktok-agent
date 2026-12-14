@@ -46,8 +46,14 @@ def sync_index(con, dbx):
             dropbox_src.download(dbx, path, local)
             info = footage.probe(local)
             speech = footage.speech_ranges(local) if info["has_audio"] else []
-            kind = footage.classify(info["duration"], speech)
-            segs = [] if kind == "talk" else footage.segments_for(info["duration"], footage.scene_cuts(local))
+            hands = f"/{config.HANDS_DIR_NAME}/" in path
+            kind = "hand" if hands else footage.classify(info["duration"], speech)
+            if kind == "talk":
+                segs = []
+            elif hands:
+                segs = footage.segments_for(info["duration"], footage.scene_cuts(local), config.HAND_SEG_MIN, config.HAND_SEG_MAX)
+            else:
+                segs = footage.segments_for(info["duration"], footage.scene_cuts(local))
         finally:
             local.unlink(missing_ok=True)
         vals = (product, chash, info["duration"], info["width"], info["height"], int(info["has_audio"]),
@@ -167,7 +173,15 @@ def rotation(con):
     last_used = {r["product"]: r["last"] for r in con.execute(
         "SELECT product, MAX(started_at) AS last FROM runs WHERE status IN ('done','partial') GROUP BY product")}
     pool = [p for p, v in st.items() if v["talk"] > 0]
-    pool.sort(key=lambda p: (last_used.get(p) or "", -st[p]["talk"]))
+    if config.VOICEOVER_ON:   # products out of talking clips can still go out as voice-over clips
+        for r in con.execute("""
+                SELECT s.product, SUM(MIN(g.end-g.start, ?)) AS secs FROM segments g JOIN sources s ON s.id=g.source_id
+                WHERE s.kind='hand' AND s.missing=0 GROUP BY s.product""", (config.HAND_PIECE_MAX,)):
+            has_voice = con.execute("SELECT 1 FROM sources WHERE product=? AND kind='talk' AND missing=0 LIMIT 1",
+                                    (r["product"],)).fetchone()
+            if r["product"] not in pool and (r["secs"] or 0) >= config.VOICE_MIN_SECONDS and has_voice:
+                pool.append(r["product"])
+    pool.sort(key=lambda p: (last_used.get(p) or "", -st.get(p, {}).get("talk", 0)))
     return pool
 
 
@@ -211,8 +225,13 @@ def fill_slots(con, product, run_id, clip_no, slots, used_images: set):
     pieces = con.execute("""
         SELECT g.id, g.source_id, g.start, g.end, s.path, s.width, s.height
         FROM segments g JOIN sources s ON s.id = g.source_id
-        WHERE g.status='free' AND s.missing=0 AND s.product=? ORDER BY RANDOM()""", (product,)).fetchall()
+        WHERE g.status='free' AND s.missing=0 AND s.product=? AND s.kind!='hand' ORDER BY RANDOM()""", (product,)).fetchall()
     pieces = [dict(p) for p in pieces]
+    # inserts are small and short: when the unused ones run out, reuse used pieces (they are not split again)
+    reused = [dict(p, reuse=True) for p in con.execute("""
+        SELECT g.id, g.source_id, g.start, g.end, s.path, s.width, s.height
+        FROM segments g JOIN sources s ON s.id = g.source_id
+        WHERE g.status='used' AND s.missing=0 AND s.product=? AND s.kind!='hand' ORDER BY RANDOM()""", (product,)).fetchall()]
     imgs = [dict(r) for r in con.execute(
         "SELECT * FROM images WHERE product=? AND missing=0 AND expired=0 ORDER BY use_count, RANDOM()", (product,)).fetchall()
         if r["id"] not in used_images]
@@ -224,6 +243,14 @@ def fill_slots(con, product, run_id, clip_no, slots, used_images: set):
         if not want_image:
             piece = next((p for p in pieces if p["end"] - p["start"] >= need - 0.01 and p["source_id"] != last_src), None) \
                 or next((p for p in pieces if p["end"] - p["start"] >= need - 0.01), None)
+            if not piece and not imgs:
+                piece = next((p for p in reused if p["end"] - p["start"] >= need - 0.01 and p["source_id"] != last_src), None)
+                if piece:
+                    reused.remove(piece)
+                    plan.append({"kind": "video", "at": s, "end": e, "path": piece["path"], "source_id": piece["source_id"],
+                                 "seg_id": None, "start": piece["start"], "width": piece["width"], "height": piece["height"]})
+                    last_src = piece["source_id"]
+                    continue
         if piece:
             pieces.remove(piece)
             cut = round(piece["start"] + need, 3)
@@ -258,10 +285,14 @@ def take_piece(con, product, run_id, clip_no, min_len):
     """Reserve one free footage piece (for the looping video in the header)."""
     row = con.execute("""
         SELECT g.id, g.source_id, g.start, g.end, s.path FROM segments g JOIN sources s ON s.id=g.source_id
-        WHERE g.status='free' AND s.missing=0 AND s.product=? AND g.end-g.start >= ?
+        WHERE g.status='free' AND s.missing=0 AND s.product=? AND s.kind!='hand' AND g.end-g.start >= ?
         ORDER BY RANDOM() LIMIT 1""", (product, min_len)).fetchone()
-    if not row:
-        return None
+    if not row:   # reuse a used piece (inserts may repeat)
+        row = con.execute("""
+            SELECT g.id, g.source_id, g.start, g.end, s.path FROM segments g JOIN sources s ON s.id=g.source_id
+            WHERE g.status='used' AND s.missing=0 AND s.product=? AND s.kind!='hand' AND g.end-g.start >= ?
+            ORDER BY RANDOM() LIMIT 1""", (product, min_len)).fetchone()
+        return dict(row) if row else None
     con.execute("UPDATE segments SET status='reserved', run_id=?, clip_no=? WHERE id=?", (run_id, clip_no, row["id"]))
     con.commit()
     return dict(row)

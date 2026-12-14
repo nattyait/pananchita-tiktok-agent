@@ -45,20 +45,22 @@ def scene_cuts(path: Path):
     return [float(m) for m in re.findall(r"pts_time:([0-9.]+)", proc.stderr)]
 
 
-def segments_for(duration: float, cuts: list[float]):
+def segments_for(duration: float, cuts: list[float], seg_min=None, seg_max=None):
     """Split [0, duration] at scene cuts, then into chunks of SEG_MIN..SEG_MAX seconds."""
+    seg_min = config.SEG_MIN if seg_min is None else seg_min
+    seg_max = config.SEG_MAX if seg_max is None else seg_max
     trim = 0.3  # skip the shaky first/last moment of each take
-    edges = [trim] + [c for c in cuts if trim + config.SEG_MIN < c < duration - trim - config.SEG_MIN] + [duration - trim]
+    edges = [trim] + [c for c in cuts if trim + seg_min < c < duration - trim - seg_min] + [duration - trim]
     out = []
     for a, b in zip(edges, edges[1:]):
         length = b - a
-        if length < config.SEG_MIN:
+        if length < seg_min:
             continue
-        n = max(1, math.ceil(length / config.SEG_MAX))
+        n = max(1, math.ceil(length / seg_max))
         step = length / n
         for i in range(n):
             s, e = a + i * step, a + (i + 1) * step
-            if e - s >= config.SEG_MIN:
+            if e - s >= seg_min:
                 out.append((round(s, 3), round(e, 3)))
     return out
 
