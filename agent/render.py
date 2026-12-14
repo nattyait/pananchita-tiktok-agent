@@ -44,7 +44,8 @@ def auto_wb(src: Path, ranges, samples=8):
     luma = float(np.concatenate(acc).mean(axis=1).mean())
     lo, hi = config.LUMA_DIM, config.LUMA_BRIGHT
     f = min(max((hi - luma) / (hi - lo), 0.0), 1.0)          # 1 = dim clip, 0 = bright clip
-    look = {"gains": tuple(gains), "brightness": round(config.BRIGHTNESS * f, 3),
+    over = max(0.0, luma - hi)                                # very bright scene: tone it down a touch
+    look = {"gains": tuple(gains), "brightness": round(config.BRIGHTNESS * f - min(config.DARKEN_MAX, over / 255 * 0.6), 3),
             "gamma": round(1 + (config.GAMMA - 1) * f, 3), "luma": round(luma)}
     log.info("colour: avg rgb %s, luma %d -> gains %s, brightness %.3f, gamma %.2f",
              [round(float(m)) for m in mean], luma, [round(g, 3) for g in gains], look["brightness"], look["gamma"])
@@ -61,7 +62,7 @@ def _beauty(wb=None):
         bright, gamma = wb["brightness"], wb["gamma"]
     if config.SLIM > 0:
         parts.append(f"scale={W}:{int(H * (1 + config.SLIM)) // 2 * 2},crop={W}:{H}")
-    parts.append(f"eq=brightness={bright}:contrast=1.04:saturation={config.SATURATION}:gamma={gamma}")
+    parts.append(f"eq=brightness={bright}:contrast={config.CONTRAST}:saturation={config.SATURATION}:gamma={gamma}")
     if config.SMOOTH > 0:
         parts.append(f"bilateral=sigmaS=8:sigmaR={config.SMOOTH}:planes=1,unsharp=5:5:0.25")
     return "," + ",".join(parts)
