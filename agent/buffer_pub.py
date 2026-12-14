@@ -71,6 +71,20 @@ def create_post(channel_id: str, text: str, asset_id: str, due_at: datetime, cov
     return res["post"]["id"]
 
 
+def replace_post_video(post_id: str, text: str, asset_id: str, cover_ms: int | None = None):
+    """Swap the video (and caption, cover) of a scheduled post; its time and channel stay."""
+    q = """mutation($input: EditPostInput!){ editPost(input:$input){
+             __typename
+             ... on PostActionSuccess { post { id dueAt } }
+             ... on MutationError { message } } }"""
+    inp = {"id": post_id, "text": text,
+           "assets": [{"video": {"id": asset_id, **({"metadata": {"thumbnailOffset": int(cover_ms)}} if cover_ms else {})}}]}
+    res = gql(q, {"input": inp})["editPost"]
+    if "post" not in res:
+        raise RuntimeError(f"editPost failed: {res.get('message', res)}")
+    return res["post"]
+
+
 def first_slot() -> datetime:
     """When the first clip of this run is posted (aware datetime)."""
     from zoneinfo import ZoneInfo

@@ -216,7 +216,7 @@ def text_layers(plan: dict, clip: dict, work: Path, name: str, items=()):
     return layers, tiles
 
 
-def make_product(con, dbx, kfiles, product, today, slot, preview=False):
+def make_product(con, dbx, kfiles, product, today, slot, preview=False, redo=None):
     """Make and schedule the clips of one product. slot = time of its first post. Returns True if any clip went out."""
     log.info("=== %s: posts from %s ===", product, slot.strftime("%Y-%m-%d %H:%M"))
     run_id = con.execute("INSERT INTO runs(run_date, started_at, product, status) VALUES (?,?,?,?)",
@@ -262,7 +262,10 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False):
         def transcribe_source(row):
             return transcribe.transcribe(fetch(row["path"], f"talk{row['id']}"))
 
-        picked = [] if preview else planner.choose_talks(con, product, run_id, expired, transcribe_source)
+        if redo:
+            picked = [(redo["talk"], redo["segs"])]
+        else:
+            picked = [] if preview else planner.choose_talks(con, product, run_id, expired, transcribe_source)
         talks = [t for t, _ in picked]
         source_transcripts = {t["id"]: segs for t, segs in picked}
         log.info("run %s: product=%s, %d talking clip(s)", run_id, product, len(talks))
@@ -325,7 +328,7 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False):
                           "transcript": transcribe.remap(source_transcripts.get(t["id"]) or [], ranges)})
 
         # ---- voice-over clips fill the channels the talking clips cannot
-        if (config.VOICEOVER_ON or preview) and len(clips) < config.CLIPS_PER_RUN and not config.PRODUCT_ONLY_TALK:
+        if (config.VOICEOVER_ON or preview) and not redo and len(clips) < config.CLIPS_PER_RUN and not config.PRODUCT_ONLY_TALK:
             try:
                 voiceover.ensure_snips(con, product, transcribe_source)
                 lines = planner.flag_lines(dbx, kfiles, product, config.BRIEF_FILE)
@@ -416,6 +419,19 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False):
             con.execute("UPDATE runs SET status='preview', note=? WHERE id=?", (f"{len(clips)} preview clip(s)", run_id))
             con.commit()
             log.info("preview ready: %s", ", ".join(c["final"].name for c in clips))
+            return True
+
+        if redo:   # re-made clip replaces the video of an already scheduled post
+            clip = clips[0]
+            asset_id = buffer_pub.upload_video(clip["final"])
+            buffer_pub.replace_post_video(redo["post_id"], clip["plan"].get("caption", ""), asset_id, clip.get("cover_ms"))
+            planner.mark_used(con, run_id, clip["no"])
+            con.execute("UPDATE posts SET asset_id=?, caption=?, overlay_json=? WHERE buffer_post_id=?",
+                        (asset_id, clip["plan"].get("caption", ""), json.dumps(clip["plan"], ensure_ascii=False), redo["post_id"]))
+            con.execute("UPDATE runs SET status='redo', note=? WHERE id=?", (f"replaced video of post {redo['post_id']}", run_id))
+            con.commit()
+            log.info("post %s: video replaced", redo["post_id"])
+            shutil.rmtree(work, ignore_errors=True)
             return True
 
         # ---- Publisher
@@ -528,6 +544,18 @@ def main():
 
     done = [r["product"] for r in con.execute(
         "SELECT product FROM runs WHERE run_date=? AND status IN ('done','partial') ORDER BY id", (today,))]
+    if config.REDO_POST:
+        for post_id in [x.strip() for x in config.REDO_POST.split(",") if x.strip()]:
+            row = con.execute("""SELECT p.run_id, p.clip_no, r.product FROM posts p JOIN runs r ON r.id=p.run_id
+                                 WHERE p.buffer_post_id=?""", (post_id,)).fetchone()
+            talk = row and con.execute("SELECT * FROM sources WHERE run_id=? AND clip_no=? AND kind='talk'",
+                                       (row["run_id"], row["clip_no"])).fetchone()
+            if not talk:
+                log.warning("redo %s: post or its talking clip not found", post_id)
+                continue
+            make_product(con, dbx, kfiles, row["product"], today, first, redo={
+                "post_id": post_id, "talk": talk, "segs": json.loads(talk["transcript_json"] or "[]")})
+        return 0
     if config.PREVIEW_VO:
         for product in [x.strip() for x in config.PREVIEW_VO.split(",") if x.strip()]:
             make_product(con, dbx, kfiles, product, today, first, preview=True)
