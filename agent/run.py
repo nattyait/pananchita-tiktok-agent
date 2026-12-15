@@ -551,7 +551,6 @@ def main():
     done = [r["product"] for r in con.execute(
         "SELECT product FROM runs WHERE run_date=? AND status IN ('done','partial') ORDER BY id", (today,))]
     if config.MOVE_POSTS:   # one-off: "postid=2026-12-16T12:00,..." (local time)
-        from zoneinfo import ZoneInfo
         tz = ZoneInfo(config.TIMEZONE)
         for part in [x.strip() for x in config.MOVE_POSTS.split(",") if x.strip()]:
             pid, when = part.split("=", 1)
