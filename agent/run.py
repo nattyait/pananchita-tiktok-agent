@@ -594,7 +594,7 @@ def main():
     slot_no = 0 if config.FORCE else len(done)
     any_ok, failed = False, []
     for product in todo:
-        slot = first + timedelta(hours=config.PRODUCT_GAP_HOURS * slot_no)
+        slot = buffer_pub.product_slot(first, slot_no)
         if make_product(con, dbx, kfiles, product, today, slot):
             any_ok = True
             slot_no += 1

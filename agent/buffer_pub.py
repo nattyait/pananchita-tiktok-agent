@@ -90,13 +90,24 @@ def first_slot() -> datetime:
     from zoneinfo import ZoneInfo
     tz = ZoneInfo(config.TIMEZONE)
     now = datetime.now(tz)
-    if config.POST_AT:
-        hh, mm = (int(x) for x in config.POST_AT.split(":"))
+    post_at = (config.POST_TIMES.split(",")[0].strip() if config.POST_TIMES else "") or config.POST_AT
+    if post_at:
+        hh, mm = (int(x) for x in post_at.split(":"))
         target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
         if target <= now + timedelta(minutes=20):      # too close or past: next day
             target += timedelta(days=1)
         return target
     return now + timedelta(minutes=config.POST_DELAY_MINUTES)
+
+
+def product_slot(first: datetime, n: int) -> datetime:
+    """Posting time of the n-th product of a day: POST_TIMES (e.g. 12:00,19:00,21:00) when set,
+    otherwise every PRODUCT_GAP_HOURS from the first slot."""
+    times = [t.strip() for t in config.POST_TIMES.split(",") if t.strip()]
+    if times:
+        hh, mm = (int(x) for x in times[n % len(times)].split(":"))
+        return (first + timedelta(days=n // len(times))).replace(hour=hh, minute=mm, second=0, microsecond=0)
+    return first + timedelta(hours=config.PRODUCT_GAP_HOURS * n)
 
 
 def due_time(index: int) -> datetime:

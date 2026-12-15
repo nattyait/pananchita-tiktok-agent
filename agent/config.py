@@ -196,4 +196,5 @@ CONTRAST = float(env("CONTRAST", "1.10"))   # a little more depth so the picture
 SKIN_LIFT = float(env("SKIN_LIFT", "0.045"))   # skin only, one shade lighter (0 = off)
 SKIN_CB = (77, 127)
 SKIN_CR = (135, 175)
+POST_TIMES = env("POST_TIMES", "")   # e.g. "12:00,19:00,21:00": one product per time, every channel
 
