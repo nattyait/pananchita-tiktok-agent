@@ -550,6 +550,20 @@ def main():
 
     done = [r["product"] for r in con.execute(
         "SELECT product FROM runs WHERE run_date=? AND status IN ('done','partial') ORDER BY id", (today,))]
+    if config.MOVE_POSTS:   # one-off: "postid=2026-12-16T12:00,..." (local time)
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(config.TIMEZONE)
+        for part in [x.strip() for x in config.MOVE_POSTS.split(",") if x.strip()]:
+            pid, when = part.split("=", 1)
+            due = datetime.fromisoformat(when).replace(tzinfo=tz)
+            try:
+                got = buffer_pub.move_post(pid.strip(), due)
+                con.execute("UPDATE posts SET due_at=? WHERE buffer_post_id=?", (due.isoformat(), pid.strip()))
+                log.info("post %s moved to %s", pid, got.get("dueAt"))
+            except Exception as e:
+                log.warning("post %s not moved: %s", pid, e)
+        con.commit()
+        return 0
     if config.REDO_POST:
         for post_id in [x.strip() for x in config.REDO_POST.split(",") if x.strip()]:
             row = con.execute("""SELECT p.run_id, p.clip_no, r.product FROM posts p JOIN runs r ON r.id=p.run_id

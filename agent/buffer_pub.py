@@ -85,6 +85,17 @@ def replace_post_video(post_id: str, text: str, asset_id: str, cover_ms: int | N
     return res["post"]
 
 
+def move_post(post_id: str, due_at: datetime):
+    q = """mutation($input: EditPostInput!){ editPost(input:$input){
+             __typename
+             ... on PostActionSuccess { post { id dueAt } }
+             ... on MutationError { message } } }"""
+    res = gql(q, {"input": {"id": post_id, "dueAt": due_at.isoformat(), "mode": "customScheduled"}})["editPost"]
+    if "post" not in res:
+        raise RuntimeError(f"editPost failed: {res.get('message', res)}")
+    return res["post"]
+
+
 def first_slot() -> datetime:
     """When the first clip of this run is posted (aware datetime)."""
     from zoneinfo import ZoneInfo
