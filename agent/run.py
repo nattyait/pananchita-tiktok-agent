@@ -12,7 +12,7 @@ import shutil
 import sys
 
 from pathlib import Path
-from datetime import timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import (buffer_pub, config, content_editor, dropbox_src, faces, hashtags, knowledge, overlay, planner, render, voiceover,
@@ -558,7 +558,6 @@ def main():
             due = datetime.fromisoformat(when).replace(tzinfo=tz)
             try:
                 got = buffer_pub.move_post(pid.strip(), due)
-                con.execute("UPDATE posts SET due_at=? WHERE buffer_post_id=?", (due.isoformat(), pid.strip()))
                 log.info("post %s moved to %s", pid, got.get("dueAt"))
             except Exception as e:
                 log.warning("post %s not moved: %s", pid, e)
