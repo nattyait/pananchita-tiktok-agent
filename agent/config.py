@@ -198,4 +198,5 @@ SKIN_CB = (77, 127)
 SKIN_CR = (135, 175)
 POST_TIMES = env("POST_TIMES", "")   # e.g. "12:00,19:00,21:00": one product per time, every channel
 MOVE_POSTS = env("MOVE_POSTS", "")   # one-off: move scheduled posts "id=YYYY-MM-DDTHH:MM,..."
+LAUNCH = env("LAUNCH", "")   # one-off: products now on sale (removes รอเปิดตัว.txt)
 

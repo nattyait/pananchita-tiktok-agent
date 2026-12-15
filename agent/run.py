@@ -550,6 +550,15 @@ def main():
 
     done = [r["product"] for r in con.execute(
         "SELECT product FROM runs WHERE run_date=? AND status IN ('done','partial') ORDER BY id", (today,))]
+    if config.LAUNCH:   # one-off: product(s) go on sale -> remove the pre-launch hold file
+        for p in [x.strip() for x in config.LAUNCH.split(",") if x.strip()]:
+            path = f"{config.DROPBOX_ROOT.rstrip('/')}/{p}/{config.INFO_DIR_NAME}/{config.HOLD_FILE}"
+            try:
+                dbx.files_delete_v2(path)
+                log.info("%s launched: %s removed", p, config.HOLD_FILE)
+            except Exception as e:
+                log.warning("%s: could not remove %s (%s)", p, config.HOLD_FILE, e)
+        return 0
     if config.MOVE_POSTS:   # one-off: "postid=2026-12-16T12:00,..." (local time)
         tz = ZoneInfo(config.TIMEZONE)
         for part in [x.strip() for x in config.MOVE_POSTS.split(",") if x.strip()]:
