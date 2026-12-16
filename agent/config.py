@@ -201,4 +201,5 @@ MOVE_POSTS = env("MOVE_POSTS", "")   # one-off: move scheduled posts "id=YYYY-MM
 LAUNCH = env("LAUNCH", "")   # one-off: products now on sale (removes รอเปิดตัว.txt)
 POST_DATE = env("POST_DATE", "")   # one-off: "YYYY-MM-DD" make clips for that posting day
 CUT_PHRASES = env("CUT_PHRASES", "")   # one-off: spoken lines containing these are cut out (use with REDO_POST)
+LIST_POSTS = env("LIST_POSTS", "") == "1"   # one-off: log the scheduled Buffer posts
 

@@ -96,6 +96,12 @@ def move_post(post_id: str, due_at: datetime):
     return res["post"]
 
 
+def scheduled_posts():
+    q = """query($o:OrganizationId!){posts(first:100,input:{organizationId:$o,filter:{status:[scheduled]},
+           sort:[{field:dueAt,direction:asc}]}){edges{node{id dueAt channelId schedulingType text}}}}"""
+    return [e["node"] for e in gql(q, {"o": config.BUFFER_ORG_ID})["posts"]["edges"]]
+
+
 def first_slot() -> datetime:
     """When the first clip of this run is posted (aware datetime)."""
     from zoneinfo import ZoneInfo

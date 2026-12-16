@@ -574,6 +574,12 @@ def main():
 
     done = [r["product"] for r in con.execute(
         "SELECT product FROM runs WHERE run_date=? AND status IN ('done','partial') ORDER BY id", (today,))]
+    if config.LIST_POSTS:   # one-off: print what is scheduled in Buffer
+        names = dict(zip(config.BUFFER_CHANNEL_IDS, config.BUFFER_CHANNEL_NAMES or config.BUFFER_CHANNEL_IDS))
+        for p in buffer_pub.scheduled_posts():
+            log.info("scheduled %s %s %s %s | %s", p["dueAt"][:16], names.get(p["channelId"], p["channelId"]),
+                     p["schedulingType"], p["id"], (p["text"] or "")[:50].replace("\n", " "))
+        return 0
     if config.LAUNCH:   # one-off: product(s) go on sale -> remove the pre-launch hold file
         for p in [x.strip() for x in config.LAUNCH.split(",") if x.strip()]:
             path = f"{config.DROPBOX_ROOT.rstrip('/')}/{p}/{config.INFO_DIR_NAME}/{config.HOLD_FILE}"

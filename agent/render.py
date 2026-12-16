@@ -243,6 +243,7 @@ def photo_piece(img_path: Path, dur: float, out: Path):
 
 def box_video(src: Path, start: float, dur: float, w: int, h: int, out: Path):
     """A short piece of footage filling a w x h box without cutting faces, no sound."""
+    w, h = int(w) // 2 * 2, int(h) // 2 * 2   # x264 / yuv420 need even sizes
     from .smartcrop import video_filter
     fit = video_filter(src, w, h, at=max(0, start) + min(0.5, dur / 2))
     ff(["-ss", f"{max(0, start):.3f}", "-t", f"{dur:.3f}", "-i", str(src),
@@ -251,6 +252,7 @@ def box_video(src: Path, start: float, dur: float, w: int, h: int, out: Path):
 
 def box_photo(img_path: Path, dur: float, w: int, h: int, out: Path):
     """A photo filling a w x h box with a slow zoom."""
+    w, h = int(w) // 2 * 2, int(h) // 2 * 2   # x264 / yuv420 need even sizes
     try:
         import pillow_heif
         pillow_heif.register_heif_opener()
@@ -317,6 +319,14 @@ def _zoom_filter(zooms):
     return f"zoompan=z='{z}':x='(iw-iw/zoom)*({fx})':y='(ih-ih/zoom)*({fy})':d=1:s={W}x{H}:fps={FPS}"
 
 
+def _even_size(png) -> tuple[int, int]:
+    """Width/height of a mask image rounded down to even numbers (yuv420 needs even sizes)."""
+    from PIL import Image
+    with Image.open(png) as im:
+        w, h = im.size
+    return w // 2 * 2, h // 2 * 2
+
+
 def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms=None, sounds=None, tiles=None):
     """inserts: [{"file", "at", "end"}] video pieces laid over the main picture (main audio keeps playing)
     texts:   [{"png", "at", "end"}] full-frame transparent PNGs
@@ -342,12 +352,13 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
             fc.append(f"{cur}[f{k}]overlay=eof_action=pass:enable='between(t,{ins['at']:.3f},{ins['end']:.3f})'[v{vi}]")
             cur, n, vi = f"[v{vi}]", n + 1, vi + 1
         args += ["-i", str(ins["file"])]
-        src = f"[{n}:v]"
+        src = f"[{n}:v]" if ins.get("mask") else f"[{n}:v]scale='trunc(iw/2)*2':'trunc(ih/2)*2',setsar=1,"
         n += 1
         if ins.get("mask"):
             args += ["-loop", "1", "-i", str(ins["mask"])]
-            fc.append(f"[{n}:v]format=gray[mk{k}]")
-            fc.append(f"{src}trim=0:{dur:.3f},format=yuva420p[ib{k}]")
+            mw, mh = _even_size(ins["mask"])
+            fc.append(f"[{n}:v]scale={mw}:{mh},format=gray[mk{k}]")
+            fc.append(f"{src}trim=0:{dur:.3f},scale={mw}:{mh},setsar=1,format=yuva420p[ib{k}]")
             fc.append(f"[ib{k}][mk{k}]alphamerge[im{k}]")
             src = f"[im{k}]"
             n += 1
@@ -360,8 +371,9 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
             continue
         args += ["-stream_loop", "-1", "-t", f"{tl['duration']:.3f}", "-i", str(tl["file"])]
         args += ["-loop", "1", "-t", f"{tl['duration']:.3f}", "-i", str(tl["mask"])]
-        fc.append(f"[{n + 1}:v]format=gray[tm{k}]")
-        fc.append(f"[{n}:v]format=yuva420p[tb{k}]")
+        tw, th = _even_size(tl["mask"])
+        fc.append(f"[{n + 1}:v]scale={tw}:{th},format=gray[tm{k}]")
+        fc.append(f"[{n}:v]scale={tw}:{th},setsar=1,format=yuva420p[tb{k}]")
         fc.append(f"[tb{k}][tm{k}]alphamerge,setpts=PTS-STARTPTS[tv{k}]")
         fc.append(f"{cur}[tv{k}]overlay=x={tl['x']}:y={tl['y']}:shortest=0:eof_action=pass:"
                   f"enable='{_enable(tl['windows'])}'[v{vi}]")
