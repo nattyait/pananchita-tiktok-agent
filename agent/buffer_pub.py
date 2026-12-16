@@ -97,8 +97,8 @@ def move_post(post_id: str, due_at: datetime):
 
 
 def scheduled_posts():
-    q = """query($o:OrganizationId!){posts(first:100,input:{organizationId:$o,filter:{status:[scheduled]},
-           sort:[{field:dueAt,direction:asc}]}){edges{node{id dueAt channelId schedulingType text}}}}"""
+    q = """query($o:OrganizationId!){posts(first:40,input:{organizationId:$o,
+           sort:[{field:dueAt,direction:desc}]}){edges{node{id dueAt channelId schedulingType status error{message} text}}}}"""
     return [e["node"] for e in gql(q, {"o": config.BUFFER_ORG_ID})["posts"]["edges"]]
 
 

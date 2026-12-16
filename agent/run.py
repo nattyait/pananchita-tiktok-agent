@@ -577,8 +577,9 @@ def main():
     if config.LIST_POSTS:   # one-off: print what is scheduled in Buffer
         names = dict(zip(config.BUFFER_CHANNEL_IDS, config.BUFFER_CHANNEL_NAMES or config.BUFFER_CHANNEL_IDS))
         for p in buffer_pub.scheduled_posts():
-            log.info("scheduled %s %s %s %s | %s", p["dueAt"][:16], names.get(p["channelId"], p["channelId"]),
-                     p["schedulingType"], p["id"], (p["text"] or "")[:50].replace("\n", " "))
+            log.info("post %s %s %s %s %s %s | %s", (p.get("dueAt") or "")[:16], names.get(p["channelId"], p["channelId"]),
+                     p.get("status"), p["schedulingType"], p["id"], (p.get("error") or {}).get("message", ""),
+                     (p["text"] or "")[:40].replace("\n", " "))
         return 0
     if config.LAUNCH:   # one-off: product(s) go on sale -> remove the pre-launch hold file
         for p in [x.strip() for x in config.LAUNCH.split(",") if x.strip()]:
