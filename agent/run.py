@@ -307,7 +307,7 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False, redo=Non
                 spot = next(((x, y, sz) for sz in pip_sizes for x, y in pip_spots(sz)
                              if faces.clear_of_face(boxes, (x, y, x + sz, y + sz), ins["at"], ins["end"])), None)
                 cut = False
-                if spot is None and busy:   # big face, no room for a box: cut away full screen for a moment
+                if spot is None:   # big face, no room for a box: cut away full screen for a moment
                     ins["end"] = round(min(ins["end"], ins["at"] + config.CUTAWAY_MAX), 2)
                     spot, cut = (0, 0, None), True
                 if spot is None:   # every spot would cover the face: skip, give the footage back
