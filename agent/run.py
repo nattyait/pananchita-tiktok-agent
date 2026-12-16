@@ -94,6 +94,29 @@ def add_crops(clip, plan, work: Path):
     return pics
 
 
+def cut_phrases(ranges, segs, ci):
+    """Drop the spoken lines that contain a banned phrase (e.g. "กดไม่ออก") from the kept ranges."""
+    bad = [p.strip() for p in config.CUT_PHRASES.split(",") if p.strip()]
+    if not bad or not segs:
+        return ranges
+    cuts = [(s - 0.05, e + 0.05, txt) for s, e, txt in segs
+            if any(b.replace(" ", "") in (txt or "").replace(" ", "") for b in bad)]
+    out = [list(r) for r in ranges]
+    for cs, ce, txt in cuts:
+        nxt = []
+        for a, b in out:
+            if ce <= a or cs >= b:
+                nxt.append([a, b])
+                continue
+            if cs - a > 0.3:
+                nxt.append([a, cs])
+            if b - ce > 0.3:
+                nxt.append([ce, b])
+        out = nxt
+        log.info("clip %d: cut out %.1f-%.1fs %r", ci, cs, ce, txt)
+    return [tuple(r) for r in out]
+
+
 def matching_brand_media(con, dbx, kfiles, product, work):
     """Brand-owner pictures for this product: ones showing this product first; else ones where she
     holds no product. Never a picture of her holding a different product."""
@@ -289,6 +312,7 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False, redo=Non
                 ranges = trim_edges(src, ranges)
             except Exception as e:
                 log.warning("clip %d: edge trim skipped (%s)", ci, e)
+            ranges = cut_phrases(ranges, source_transcripts.get(t["id"]) or [], ci)
             main_file, dur, junctions = render.build_main(src, ranges, t["width"], t["height"], work, name)
             log.info("clip %d: %s  %.1fs -> %.1fs (%d cuts)", ci, Path(t["path"]).name, t["duration"], dur, len(junctions))
             boxes = faces.face_boxes(main_file, dur)
