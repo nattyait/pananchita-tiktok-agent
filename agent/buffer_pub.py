@@ -105,6 +105,9 @@ def first_slot() -> datetime:
     if post_at:
         hh, mm = (int(x) for x in post_at.split(":"))
         target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if config.POST_DATE:                           # one-off: make the clips for this day
+            y, m, d = (int(x) for x in config.POST_DATE.split("-"))
+            return target.replace(year=y, month=m, day=d)
         if target <= now + timedelta(minutes=20):      # too close or past: next day
             target += timedelta(days=1)
         return target
