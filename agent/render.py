@@ -119,7 +119,7 @@ def _video_filter(src_w, src_h, beauty=False, wb=None):
             f"[bg][fg]overlay=(W-w)/2:(H-h)/2{look},setsar=1,format=yuv420p[v]")
 
 
-ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-r", str(FPS)]
+ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-r", str(FPS), "-threads", "8"]
 
 
 def cut_piece(src: Path, start: float, end: float, src_w: int, src_h: int, out: Path, audio=True, fade=0.02,
@@ -402,6 +402,14 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
         amap = ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"]
     else:
         amap = ["-map", "0:a?", "-c:a", "copy"]
+    # every input gets its own decoder; with the host's many cores each would start dozens of threads and a
+    # clip with 30+ inputs runs out of threads (libx264 then fails to open with no message)
+    lim = []
+    for a in args:
+        if a == "-i":
+            lim += ["-threads", "2"]
+        lim.append(a)
+    args = ["-filter_complex_threads", "4"] + lim
     cmd = args + ["-filter_complex", ";".join(fc), "-map", "[vout]", *amap, *ENC, "-pix_fmt", "yuv420p",
                   "-movflags", "+faststart", str(out)]
     r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "info", "-y", *cmd], capture_output=True, text=True)
