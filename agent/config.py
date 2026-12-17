@@ -202,4 +202,5 @@ LAUNCH = env("LAUNCH", "")   # one-off: products now on sale (removes รอเ�
 POST_DATE = env("POST_DATE", "")   # one-off: "YYYY-MM-DD" make clips for that posting day
 CUT_PHRASES = env("CUT_PHRASES", "")   # one-off: spoken lines containing these are cut out (use with REDO_POST)
 LIST_POSTS = env("LIST_POSTS", "") == "1"   # one-off: log the scheduled Buffer posts
+SLOT_TIME = env("SLOT_TIME", "")   # one-off: "21:00" post this run's clips at that time
 

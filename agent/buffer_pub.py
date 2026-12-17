@@ -96,9 +96,13 @@ def move_post(post_id: str, due_at: datetime):
     return res["post"]
 
 
-def scheduled_posts():
-    q = """query($o:OrganizationId!){posts(first:40,input:{organizationId:$o,
-           sort:[{field:dueAt,direction:desc}]}){edges{node{id dueAt channelId schedulingType status error{message} text}}}}"""
+def scheduled_posts(all_status=False):
+    """Scheduled posts (soonest first), or the 40 latest posts of any status."""
+    filt = "" if all_status else "filter:{status:[scheduled]},"
+    order = "desc" if all_status else "asc"
+    q = ("query($o:OrganizationId!){posts(first:%d,input:{organizationId:$o,%s"
+         "sort:[{field:dueAt,direction:%s}]}){edges{node{id dueAt channelId schedulingType status error{message} text}}}}"
+         % (40 if all_status else 100, filt, order))
     return [e["node"] for e in gql(q, {"o": config.BUFFER_ORG_ID})["posts"]["edges"]]
 
 

@@ -576,7 +576,7 @@ def main():
         "SELECT product FROM runs WHERE run_date=? AND status IN ('done','partial') ORDER BY id", (today,))]
     if config.LIST_POSTS:   # one-off: print what is scheduled in Buffer
         names = dict(zip(config.BUFFER_CHANNEL_IDS, config.BUFFER_CHANNEL_NAMES or config.BUFFER_CHANNEL_IDS))
-        for p in buffer_pub.scheduled_posts():
+        for p in buffer_pub.scheduled_posts(all_status=True):
             log.info("post %s %s %s %s %s %s | %s", (p.get("dueAt") or "")[:16], names.get(p["channelId"], p["channelId"]),
                      p.get("status"), p["schedulingType"], p["id"], (p.get("error") or {}).get("message", ""),
                      (p["text"] or "")[:40].replace("\n", " "))
@@ -647,6 +647,9 @@ def main():
     any_ok, failed = False, []
     for product in todo:
         slot = buffer_pub.product_slot(first, slot_no)
+        if config.SLOT_TIME:   # one-off: post this run's clips at a given time of the posting day
+            hh, mm = (int(x) for x in config.SLOT_TIME.split(":"))
+            slot = slot.replace(hour=hh, minute=mm)
         if make_product(con, dbx, kfiles, product, today, slot):
             any_ok = True
             slot_no += 1
@@ -666,8 +669,42 @@ def main():
     report.weekly(con, dbx, today, buffer_pub.create_idea, kfiles)
     if failed:
         log.warning("not made: %s", ", ".join(failed))
+    alert_problems(con, today, failed)
     return 0 if any_ok else 1
 
 
+def alert_problems(con, today, failed):
+    """Tell the team in Buffer when a product's clips were not (all) made, with the reason."""
+    rows = con.execute("""SELECT product, status, note FROM runs WHERE run_date=? AND status IN ('failed','partial','exhausted')
+                          AND started_at >= ? ORDER BY id""", (today, RUN_STARTED)).fetchall()
+    if not rows or config.DRY_RUN:
+        return
+    lines = []
+    for r in rows:
+        what = "ทำไม่สำเร็จ" if r["status"] != "partial" else "ทำได้ไม่ครบทุกช่อง"
+        lines.append(f"• {r['product'] or '-'}: {what} ({(r['note'] or '')[:160]})")
+    try:
+        buffer_pub.create_idea(f"❌ คลิปลง {today} มีปัญหา {len(rows)} รายการ",
+                               "\n".join(lines) + "\n\nช่วงเวลานั้นจะว่าง ถ้าต้องการให้ทำใหม่ แจ้งได้เลย")
+    except Exception as e:
+        log.warning("could not send the problem alert: %s", e)
+
+
+RUN_STARTED = now_iso()
+
+
+def _main_with_alert():
+    try:
+        return main()
+    except Exception as e:   # the whole run crashed: say so, do not stay silent
+        log.exception("run crashed")
+        if not config.DRY_RUN:
+            try:
+                buffer_pub.create_idea("❌ รอบตัดคลิปล้มทั้งรอบ", f"{type(e).__name__}: {str(e)[:300]}\n\nคืนนี้ไม่มีคลิปใหม่ แจ้งผู้ดูแลระบบ")
+            except Exception:
+                pass
+        return 1
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_main_with_alert())
