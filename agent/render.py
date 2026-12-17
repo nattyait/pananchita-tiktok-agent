@@ -385,7 +385,8 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
                   f"setpts=PTS-STARTPTS+{tx['at']:.3f}/TB[t{k}]")
         fc.append(f"{cur}[t{k}]overlay=eof_action=pass:enable='between(t,{tx['at']:.3f},{tx['end']:.3f})'[v{vi}]")
         cur, n, vi = f"[v{vi}]", n + 1, vi + 1
-    fc.append(f"{cur}scale={W}:{H},setsar=1,format=yuv420p[vout]")
+    fc.append(f"{cur}sidedata=mode=delete,scale={W}:{H}:out_range=tv,setsar=1,format=yuv420p,"
+              f"setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[vout]")
 
     sounds = [s_ for s_ in (sounds or []) if s_.get("file")]
     if sounds:
@@ -408,6 +409,13 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
         import logging
         lg = logging.getLogger("render")
         lg.error("compose failed; filter: %s", ";".join(fc))
-        for line in r.stderr.splitlines()[-60:]:
+        pr = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
+                             "-show_entries", "stream=pix_fmt,color_range,color_space,color_transfer,color_primaries,"
+                             "time_base,r_frame_rate:stream_side_data:frame_side_data", "-of", "compact", str(main)],
+                            capture_output=True, text=True)
+        lg.error("main probe: %s %s", pr.stdout.strip().replace("\n", " || "), pr.stderr.strip()[:300])
+        keep = [l for l in r.stderr.splitlines() if "Input #0" in l or "Stream #0:0" in l or "x264" in l
+                or "rror" in l or "fail" in l.lower()]
+        for line in keep[-80:]:
             lg.error("ffmpeg| %s", line)
         raise subprocess.CalledProcessError(r.returncode, "ffmpeg compose")
