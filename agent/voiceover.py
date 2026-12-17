@@ -242,10 +242,7 @@ def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, 
     else:
         hands = pick_hands(con, product, vdur + 0.8, run_reserved, allow_broll)
     if not hands and ai_script:   # AI-voice clips run longer: allow longer pieces, then any footage of the product
-        hands = (pick_hands(con, product, vdur + 0.8, run_reserved, True, piece_max=12.0)
-                 or pick_hands(con, product, vdur + 0.8, set(), True, piece_max=12.0, repeat=True))
-        if hands:
-            log.info("voice-over %s: %d footage pieces (some repeated)", product, len(hands))
+        hands = pick_hands(con, product, vdur + 0.8, run_reserved, allow_broll, piece_max=12.0)
     if not hands:
         log.info("voice-over %s: hands-on footage too short for %.1fs", product, vdur)
         return None

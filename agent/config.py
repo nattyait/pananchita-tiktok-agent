@@ -218,3 +218,5 @@ PREVIEW_AI_COUNT = int(env("PREVIEW_AI_COUNT", "3"))
 TTS_FORMAT = env("TTS_FORMAT", "mp3_44100_128")   # 192 kbps needs the Creator tier
 TTS_TEMPO = float(env("TTS_TEMPO", "1.08"))   # a little quicker, TikTok pace
 COMPOSE_TIMEOUT = int(env("COMPOSE_TIMEOUT", "900"))   # seconds for one clip's final render
+AI_VOICE_ON = env("AI_VOICE_ON", "1") == "1"   # hands-on (voice-over) clips use the AI voice + น้องคำ's scripts
+AI_VOICE_NOTE = env("AI_VOICE_NOTE", "🔊 เสียงพากย์ในคลิปนี้สร้างด้วย AI จากเสียงเจ้าของแบรนด์")

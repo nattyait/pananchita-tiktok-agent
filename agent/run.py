@@ -364,22 +364,27 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False, redo=Non
                 voiceover.ensure_snips(con, product, transcribe_source)
                 lines = planner.flag_lines(dbx, kfiles, product, config.BRIEF_FILE)
                 reserved = set()
-                ai = bool(config.PREVIEW_AI) and preview
-                last = (config.PREVIEW_AI_COUNT if ai else 1) if preview else config.CLIPS_PER_RUN
+                ai_preview = bool(config.PREVIEW_AI) and preview
+                ai = ai_preview or (config.AI_VOICE_ON and not preview and bool(config.ELEVENLABS_API_KEY))
+                last = (config.PREVIEW_AI_COUNT if ai_preview else 1) if preview else config.CLIPS_PER_RUN
                 ai_scripts = []
                 if ai:
                     from . import ai_voice
-                    ai_scripts = ai_voice.next_scripts(con, dbx, product, last, expired)
-                    log.info("AI voice preview %s: %d script(s) available", product, len(ai_scripts))
+                    ai_scripts = ai_voice.next_scripts(con, dbx, product, last - len(clips), expired,
+                                                       from_end=not ai_preview)
+                    log.info("AI voice %s: %d script(s) available", product, len(ai_scripts))
                 for ci in range(len(clips) + 1, last + 1):
                     sc = None
-                    if ai:
-                        if not ai_scripts:
-                            break
+                    if ai_preview and not ai_scripts:
+                        break
+                    if ai and ai_scripts:   # hands-on clips are voiced by the AI voice; no script left → real lines
                         sc = ai_scripts.pop(0)
                     vo = voiceover.build(con, dbx, fetch, product, ci, "preview" if preview else config.BUFFER_CHANNEL_IDS[ci - 1],
                                          work, expired, "\n".join(lines) if lines else None, kfiles.get(config.SFX_KEY, []),
                                          reserved, allow_broll=preview, ai_script=sc)
+                    if not vo and sc and not preview:   # e.g. not enough hands-on footage for the longer AI script
+                        vo = voiceover.build(con, dbx, fetch, product, ci, config.BUFFER_CHANNEL_IDS[ci - 1], work, expired,
+                                             "\n".join(lines) if lines else None, kfiles.get(config.SFX_KEY, []), reserved)
                     if not vo:
                         break
                     clips.append(vo)
@@ -444,6 +449,8 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False, redo=Non
                 render.compose(clip["main"], clip["inserts"], layers, clip["final"], zooms=zooms, sounds=sounds, tiles=None)
             clip["plan"] = plan
             plan["caption"] = hashtags.apply(plan.get("caption", ""), hashtags.for_product(product, tag_text))
+            if clip.get("ai_voice"):   # TikTok requires realistic AI audio to be disclosed
+                plan["caption"] = plan["caption"].rstrip() + "\n\n" + config.AI_VOICE_NOTE
         shutil.rmtree(work / "src", ignore_errors=True)
 
         # ---- keep a copy for review (a failure here must not stop the posting)
@@ -498,6 +505,9 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False, redo=Non
                 planner.mark_used(con, run_id, ci)
                 if clip.get("vo"):
                     voiceover.commit(con, clip, run_id, channel)
+                    if clip.get("ai_script"):
+                        from . import ai_voice
+                        ai_voice.mark_used(con, product, clip["ai_script"], now_iso())
                 con.execute("INSERT INTO posts(run_id, clip_no, channel_id, asset_id, buffer_post_id, caption, overlay_json, created_at) VALUES (?,?,?,?,?,?,?,?)",
                             (run_id, ci, channel, asset_id, post_id, clip["plan"].get("caption", ""),
                              json.dumps(clip["plan"], ensure_ascii=False), now_iso()))

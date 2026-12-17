@@ -142,11 +142,14 @@ def key_of(sc) -> str:
     return hashlib.sha1((sc["hook"] + sc["body"]).encode()).hexdigest()[:16]
 
 
-def next_scripts(con, dbx, product, n, expired=()):
+def next_scripts(con, dbx, product, n, expired=(), from_end=False):
+    """from_end: take scripts from the bottom of the file, so the AI voice and the owner (who films from
+    the top) do not use the same script."""
     con.executescript(SCHEMA)
     used = {r["key"] for r in con.execute("SELECT key FROM ai_scripts WHERE product=?", (product,))}
     got = []
-    for sc in scripts(dbx, product):
+    pool = scripts(dbx, product)
+    for sc in (reversed(pool) if from_end else pool):
         whole = " ".join(sc.get(k, "") for k in ("hook", "body", "cta"))
         if key_of(sc) in used or any(e and e in whole for e in expired):
             continue
