@@ -35,7 +35,6 @@ def main():
     want = config.CLIPS_PER_RUN * (config.MAX_PRODUCTS_PER_DAY or 3)
     title = f"📅 พรุ่งนี้ {day}: {total} คลิป" + ("" if total >= want else f" (ขาด {want - total})")
     text = "\n".join(lines)
-    log.info("%s\n%s", title, text)
     buffer_pub.create_idea(title, text)
     return 0
 

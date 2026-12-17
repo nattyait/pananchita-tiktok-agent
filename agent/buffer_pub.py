@@ -139,7 +139,12 @@ def due_time(index: int) -> datetime:
 
 
 def create_idea(title: str, text: str, who: str | None = None):
-    """Leave a visible note in Buffer (used for 'footage running out' warnings)."""
+    """A note for the team. Always logged as one 'NOTIFY|' line (read by the scheduled Claude check-ins);
+    also left as a Buffer Idea only when IDEAS_ENABLED=1."""
+    name = who or config.AGENT_NAME
+    log.info("NOTIFY| %s | %s | %s", name, title, " ⏎ ".join(text.splitlines()))
+    if not config.IDEAS_ENABLED:
+        return
     try:
         gql("""mutation($input: CreateIdeaInput!){ createIdea(input:$input){ __typename } }""",
             {"input": {"organizationId": config.BUFFER_ORG_ID,

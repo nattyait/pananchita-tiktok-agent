@@ -204,4 +204,4 @@ CUT_PHRASES = env("CUT_PHRASES", "")   # one-off: spoken lines containing these 
 LIST_POSTS = env("LIST_POSTS", "") == "1"   # one-off: log the scheduled Buffer posts
 SLOT_TIME = env("SLOT_TIME", "")   # one-off: "21:00" post this run's clips at that time
 DIAG = env("DIAG", "") == "1"
-
+IDEAS_ENABLED = env("IDEAS_ENABLED", "0") == "1"   # notes go to the Claude scheduled check-ins, not Buffer Ideas
