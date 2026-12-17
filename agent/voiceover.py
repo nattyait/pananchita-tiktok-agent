@@ -141,7 +141,7 @@ def used_combos(con, product):
 
 # ---------------------------------------------------------- hands footage --
 
-def pick_hands(con, product, need: float, run_reserved: set, allow_broll=False, piece_max=None):
+def pick_hands(con, product, need: float, run_reserved: set, allow_broll=False, piece_max=None, repeat=False):
     rows = con.execute("""
         SELECT g.id, g.source_id, g.start, g.end, s.path, s.width, s.height, s.kind,
                (SELECT COUNT(*) FROM hand_uses h WHERE h.seg_id=g.id) AS uses
@@ -153,7 +153,12 @@ def pick_hands(con, product, need: float, run_reserved: set, allow_broll=False, 
     rows.sort(key=lambda r: (r["kind"] != "hand", r["uses"]))
     picked, total, last_src = [], 0.0, None
     pool = list(rows)
-    while pool and total < need:
+    while total < need:
+        if not pool:
+            if not (repeat and rows):
+                break
+            pool = list(rows)        # not enough footage: use the pieces again (a different order)
+            random.shuffle(pool)
         nxt = next((r for r in pool if r["source_id"] != last_src), pool[0])
         pool.remove(nxt)
         length = min(nxt["end"] - nxt["start"], piece_max or config.HAND_PIECE_MAX)
@@ -234,7 +239,9 @@ def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, 
     hands = pick_hands(con, product, vdur + 0.8, run_reserved, allow_broll)
     if not hands and ai_script:   # AI-voice clips run longer: allow longer pieces, then any footage of the product
         hands = (pick_hands(con, product, vdur + 0.8, run_reserved, True, piece_max=12.0)
-                 or pick_hands(con, product, vdur + 0.8, set(), True, piece_max=30.0))
+                 or pick_hands(con, product, vdur + 0.8, set(), True, piece_max=12.0, repeat=True))
+        if hands:
+            log.info("voice-over %s: %d footage pieces (some repeated)", product, len(hands))
     if not hands:
         log.info("voice-over %s: hands-on footage too short for %.1fs", product, vdur)
         return None
