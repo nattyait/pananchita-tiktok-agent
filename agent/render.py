@@ -390,8 +390,7 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
                   f"setpts=PTS-STARTPTS+{tx['at']:.3f}/TB[t{k}]")
         fc.append(f"{cur}[t{k}]overlay=eof_action=pass:enable='between(t,{tx['at']:.3f},{tx['end']:.3f})'[v{vi}]")
         cur, n, vi = f"[v{vi}]", n + 1, vi + 1
-    fc.append(f"{cur}sidedata=mode=delete,scale={W}:{H}:out_range=tv,setsar=1,format=yuv420p,"
-              f"setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[vout]")
+    vlast = cur
 
     sounds = [s_ for s_ in (sounds or []) if s_.get("file")]
     if sounds:
@@ -407,38 +406,36 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
         amap = ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"]
     else:
         amap = ["-map", "0:a?", "-c:a", "copy"]
-    # every input gets its own decoder; with the host's many cores each would start dozens of threads and a
-    # clip with 30+ inputs runs out of threads (libx264 then fails to open with no message)
-    lim = []
+    import logging
+    lg = logging.getLogger("render")
+    enc_plain = [x for i, x in enumerate(ENC) if not (x == "-threads" or (i and ENC[i - 1] == "-threads"))]
+    # 1) the render as it has always run; 2) if that fails, with the decoder threads capped (a clip with
+    # 30+ inputs on a many-core host runs out of threads and libx264 fails to open) and colour tags normalised
+    capped = []
     for a in args:
         if a == "-i":
-            lim += ["-threads", "2"]
-        lim.append(a)
-    args = lim
-    cmd = args + ["-filter_complex", ";".join(fc), "-map", "[vout]", *amap, *ENC, "-pix_fmt", "yuv420p",
-                  "-movflags", "+faststart", str(out)]
-    try:
-        r = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "info", "-y", *cmd],
-                           capture_output=True, text=True, timeout=config.COMPOSE_TIMEOUT)
-    except subprocess.TimeoutExpired as e:   # never let one clip hang the whole daily run
-        import logging
-        lg = logging.getLogger("render")
-        err = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
-        lg.error("compose timed out after %ss; filter: %s", config.COMPOSE_TIMEOUT, ";".join(fc))
-        for line in err.splitlines()[-40:]:
-            lg.error("ffmpeg| %s", line)
-        raise RuntimeError("ffmpeg compose timed out")
-    if r.returncode:
-        import logging
-        lg = logging.getLogger("render")
-        lg.error("compose failed; filter: %s", ";".join(fc))
-        pr = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
-                             "-show_entries", "stream=pix_fmt,color_range,color_space,color_transfer,color_primaries,"
-                             "time_base,r_frame_rate:stream_side_data:frame_side_data", "-of", "compact", str(main)],
-                            capture_output=True, text=True)
-        lg.error("main probe: %s %s", pr.stdout.strip().replace("\n", " || "), pr.stderr.strip()[:300])
-        keep = [l for l in r.stderr.splitlines() if "Input #0" in l or "Stream #0:0" in l or "x264" in l
-                or "rror" in l or "fail" in l.lower()]
-        for line in keep[-80:]:
-            lg.error("ffmpeg| %s", line)
-        raise subprocess.CalledProcessError(r.returncode, "ffmpeg compose")
+            capped += ["-threads", "2"]
+        capped.append(a)
+    tries = [("plain", args, f"{vlast}format=yuv420p[vout]", enc_plain),
+             ("capped", capped, f"{vlast}sidedata=mode=delete,scale={W}:{H}:out_range=tv,setsar=1,format=yuv420p,"
+                                f"setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[vout]", ENC)]
+    last_err = None
+    for mode, a_in, vtail, enc in tries:
+        graph = ";".join(fc + [vtail])
+        cmd = a_in + ["-filter_complex", graph, "-map", "[vout]", *amap, *enc, "-pix_fmt", "yuv420p",
+                      "-movflags", "+faststart", str(out)]
+        try:
+            r = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *cmd],
+                               capture_output=True, text=True, timeout=config.COMPOSE_TIMEOUT)
+        except subprocess.TimeoutExpired:   # never let one clip hang the whole daily run
+            lg.error("compose (%s) timed out after %ss", mode, config.COMPOSE_TIMEOUT)
+            last_err = f"{mode}: timed out"
+            continue
+        if r.returncode == 0:
+            if mode != "plain":
+                lg.info("compose: rendered with %s settings", mode)
+            return
+        last_err = f"{mode}: " + " | ".join(r.stderr.strip().splitlines()[-4:])[:400]
+        lg.warning("compose (%s) failed: %s", mode, last_err)
+    lg.error("compose failed in every mode; filter: %s", ";".join(fc))
+    raise RuntimeError(f"ffmpeg compose failed ({last_err})")
