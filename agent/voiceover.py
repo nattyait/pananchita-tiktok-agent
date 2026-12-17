@@ -210,20 +210,26 @@ def _music_bed(lib_files, dbx, dur: float, work: Path, name: str):
 
 
 def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, sfx_files, run_reserved: set,
-          allow_broll=False):
-    """Make the main video of one voice-over clip. Returns a clip dict like the talking clips, or None."""
-    snips = available_snips(con, product, channel_id, expired)
-    if sum(s["end"] - s["start"] for s in snips) < config.VOICE_MIN_SECONDS:
+          allow_broll=False, ai_script=None):
+    """Make the main video of one voice-over clip. Returns a clip dict like the talking clips, or None.
+    ai_script: speak this script (from _บทพูด/) in the AI clone of her voice instead of reusing real lines."""
+    snips = [] if ai_script else available_snips(con, product, channel_id, expired)
+    if not ai_script and sum(s["end"] - s["start"] for s in snips) < config.VOICE_MIN_SECONDS:
         log.info("voice-over %s: not enough voice lines (%d)", product, len(snips))
         return None
     if hands_seconds(con, product, allow_broll) < config.VOICE_MIN_SECONDS:
         log.info("voice-over %s: not enough hands-on footage in %s/", product, config.HANDS_DIR_NAME)
         return None
-    chosen = pick_voice(product, snips, used_combos(con, product), brief)
-    if not chosen:
-        return None
     name = f"c{ci}"
-    voice, transcript = _voice_track(chosen, fetch, work, name)
+    if ai_script:
+        from . import ai_voice
+        chosen = []
+        voice, transcript = ai_voice.track(ai_script, ai_voice.voice_id(con, fetch, work), work, name)
+    else:
+        chosen = pick_voice(product, snips, used_combos(con, product), brief)
+        if not chosen:
+            return None
+        voice, transcript = _voice_track(chosen, fetch, work, name)
     vdur = render.duration_of(voice)
     hands = pick_hands(con, product, vdur + 0.8, run_reserved, allow_broll)
     if not hands:
@@ -249,13 +255,17 @@ def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, 
         p.unlink(missing_ok=True)
     run_reserved.update(h["id"] for h in hands)
     music = _music_bed(sfx_files, dbx, dur, work, name)
-    log.info("voice-over clip %d: %d lines (%.1fs) over %d hands-on pieces%s", ci, len(chosen), vdur, len(hands),
+    log.info("voice-over clip %d: %s (%.1fs) over %d hands-on pieces%s", ci,
+             "AI voice: " + ai_script["hook"][:40] if ai_script else f"{len(chosen)} lines", vdur, len(hands),
              ", with music" if music else "")
-    return {"no": ci, "vo": True, "talk": {"path": f"เสียงพากย์ {len(chosen)} ประโยค + {config.HANDS_DIR_NAME}"},
+    label = "เสียง AI (บทน้องคำ)" if ai_script else f"เสียงพากย์ {len(chosen)} ประโยค"
+    return {"no": ci, "vo": True, "ai_voice": bool(ai_script), "ai_script": ai_script,
+            "talk": {"path": f"{label} + {config.HANDS_DIR_NAME}"},
             "main": main, "duration": render.duration_of(main), "inserts": [], "boxes": [],
             "frames": render.extract_frames(main, 8, work / f"frames{ci}", dur),
             "transcript": transcript, "vo_snips": [s["id"] for s in chosen], "vo_hands": [h["id"] for h in hands],
-            "vo_combo": combo_key(chosen), "music": music}
+            "vo_combo": ("ai:" + __import__("agent.ai_voice", fromlist=["x"]).key_of(ai_script)) if ai_script
+            else combo_key(chosen), "music": music}
 
 
 # ------------------------------------------------------------------ ledger --

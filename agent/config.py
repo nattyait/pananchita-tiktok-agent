@@ -205,3 +205,13 @@ LIST_POSTS = env("LIST_POSTS", "") == "1"   # one-off: log the scheduled Buffer 
 SLOT_TIME = env("SLOT_TIME", "")   # one-off: "21:00" post this run's clips at that time
 DIAG = env("DIAG", "") == "1"
 IDEAS_ENABLED = env("IDEAS_ENABLED", "0") == "1"   # notes go to the Claude scheduled check-ins, not Buffer Ideas
+# AI voice (ElevenLabs clone of the brand owner's own voice, used with her consent)
+ELEVENLABS_API_KEY = env("ELEVENLABS_API_KEY", "")
+ELEVENLABS_VOICE_ID = env("ELEVENLABS_VOICE_ID", "")      # set when a Professional clone was made in ElevenLabs
+ELEVENLABS_VOICE_NAME = env("ELEVENLABS_VOICE_NAME", "Pananchita - Kae (own voice)")
+ELEVENLABS_MODEL = env("ELEVENLABS_MODEL", "eleven_v4")
+TTS_STABILITY = float(env("TTS_STABILITY", "0.5"))
+TTS_SIMILARITY = float(env("TTS_SIMILARITY", "0.85"))
+CLONE_SECONDS = float(env("CLONE_SECONDS", "150"))
+PREVIEW_AI = env("PREVIEW_AI", "")              # "สินค้า": AI-voice try-out clips to _ผลงาน/_ทดลอง/, no posting
+PREVIEW_AI_COUNT = int(env("PREVIEW_AI_COUNT", "3"))

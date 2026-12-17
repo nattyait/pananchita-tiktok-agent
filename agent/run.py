@@ -364,11 +364,22 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False, redo=Non
                 voiceover.ensure_snips(con, product, transcribe_source)
                 lines = planner.flag_lines(dbx, kfiles, product, config.BRIEF_FILE)
                 reserved = set()
-                last = 1 if preview else config.CLIPS_PER_RUN
+                ai = bool(config.PREVIEW_AI) and preview
+                last = (config.PREVIEW_AI_COUNT if ai else 1) if preview else config.CLIPS_PER_RUN
+                ai_scripts = []
+                if ai:
+                    from . import ai_voice
+                    ai_scripts = ai_voice.next_scripts(con, dbx, product, last, expired)
+                    log.info("AI voice preview %s: %d script(s) available", product, len(ai_scripts))
                 for ci in range(len(clips) + 1, last + 1):
+                    sc = None
+                    if ai:
+                        if not ai_scripts:
+                            break
+                        sc = ai_scripts.pop(0)
                     vo = voiceover.build(con, dbx, fetch, product, ci, "preview" if preview else config.BUFFER_CHANNEL_IDS[ci - 1],
                                          work, expired, "\n".join(lines) if lines else None, kfiles.get(config.SFX_KEY, []),
-                                         reserved, allow_broll=preview)
+                                         reserved, allow_broll=preview, ai_script=sc)
                     if not vo:
                         break
                     clips.append(vo)
@@ -431,7 +442,7 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False, redo=Non
         # ---- keep a copy for review (a failure here must not stop the posting)
         if config.DROPBOX_OUTPUT_PATH:
             try:
-                folder = (f"{config.DROPBOX_OUTPUT_PATH.rstrip('/')}/_ทดลอง/{today}_{product}_เสียงพากย์" if preview
+                folder = (f"{config.DROPBOX_OUTPUT_PATH.rstrip('/')}/_ทดลอง/{today}_{product}_{'เสียงAI' if config.PREVIEW_AI else 'เสียงพากย์'}" if preview
                           else f"{config.DROPBOX_OUTPUT_PATH.rstrip('/')}/{today}_{product}")
                 notes = []
                 for clip in clips:
@@ -623,8 +634,8 @@ def main():
             make_product(con, dbx, kfiles, row["product"], today, first, redo={
                 "post_id": post_id, "talk": talk, "segs": json.loads(talk["transcript_json"] or "[]")})
         return 0
-    if config.PREVIEW_VO:
-        for product in [x.strip() for x in config.PREVIEW_VO.split(",") if x.strip()]:
+    if config.PREVIEW_VO or config.PREVIEW_AI:
+        for product in [x.strip() for x in (config.PREVIEW_AI or config.PREVIEW_VO).split(",") if x.strip()]:
             make_product(con, dbx, kfiles, product, today, first, preview=True)
         return 0
     if config.SCRIPT_REQUEST:
