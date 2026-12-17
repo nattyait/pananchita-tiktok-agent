@@ -141,7 +141,7 @@ def used_combos(con, product):
 
 # ---------------------------------------------------------- hands footage --
 
-def pick_hands(con, product, need: float, run_reserved: set, allow_broll=False):
+def pick_hands(con, product, need: float, run_reserved: set, allow_broll=False, piece_max=None):
     rows = con.execute("""
         SELECT g.id, g.source_id, g.start, g.end, s.path, s.width, s.height, s.kind,
                (SELECT COUNT(*) FROM hand_uses h WHERE h.seg_id=g.id) AS uses
@@ -156,7 +156,7 @@ def pick_hands(con, product, need: float, run_reserved: set, allow_broll=False):
     while pool and total < need:
         nxt = next((r for r in pool if r["source_id"] != last_src), pool[0])
         pool.remove(nxt)
-        length = min(nxt["end"] - nxt["start"], config.HAND_PIECE_MAX)
+        length = min(nxt["end"] - nxt["start"], piece_max or config.HAND_PIECE_MAX)
         picked.append({**nxt, "len": length})
         total += length
         last_src = nxt["source_id"]
@@ -232,6 +232,9 @@ def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, 
         voice, transcript = _voice_track(chosen, fetch, work, name)
     vdur = render.duration_of(voice)
     hands = pick_hands(con, product, vdur + 0.8, run_reserved, allow_broll)
+    if not hands and ai_script:   # AI-voice clips run longer: allow longer pieces, then any footage of the product
+        hands = (pick_hands(con, product, vdur + 0.8, run_reserved, True, piece_max=12.0)
+                 or pick_hands(con, product, vdur + 0.8, set(), True, piece_max=30.0))
     if not hands:
         log.info("voice-over %s: hands-on footage too short for %.1fs", product, vdur)
         return None

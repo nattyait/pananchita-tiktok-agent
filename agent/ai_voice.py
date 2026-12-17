@@ -194,5 +194,6 @@ def track(sc, vid, work: Path, name: str) -> tuple[Path, list]:
     joined = work / f"{name}_aijoin.wav"
     render.ff(["-f", "concat", "-safe", "0", "-i", str(lst), str(joined)])
     out = work / f"{name}_voice.wav"
-    render.ff(["-i", str(joined), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100", str(out)])
-    return out, transcript
+    tempo = config.TTS_TEMPO
+    render.ff(["-i", str(joined), "-af", f"atempo={tempo:.3f},loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100", str(out)])
+    return out, [(round(a / tempo, 2), round(b / tempo, 2), x) for a, b, x in transcript]
