@@ -416,9 +416,9 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
         if a == "-i":
             capped += ["-threads", "2"]
         capped.append(a)
-    tries = [("plain", args, f"{vlast}format=yuv420p[vout]", enc_plain),
-             ("capped", capped, f"{vlast}sidedata=mode=delete,scale={W}:{H}:out_range=tv,setsar=1,format=yuv420p,"
-                                f"setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[vout]", ENC)]
+    tries = [("capped", capped, f"{vlast}sidedata=mode=delete,scale={W}:{H}:out_range=tv,setsar=1,format=yuv420p,"
+                                f"setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[vout]", ENC),
+             ("plain", args, f"{vlast}format=yuv420p[vout]", enc_plain)]
     last_err = None
     for mode, a_in, vtail, enc in tries:
         graph = ";".join(fc + [vtail])
@@ -432,7 +432,7 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
             last_err = f"{mode}: timed out"
             continue
         if r.returncode == 0:
-            if mode != "plain":
+            if mode != "capped":
                 lg.info("compose: rendered with %s settings", mode)
             return
         last_err = f"{mode}: " + " | ".join(r.stderr.strip().splitlines()[-4:])[:400]
