@@ -9,6 +9,7 @@ python -m agent.run --status   # footage left per product
 import json
 import logging
 import shutil
+import subprocess
 import sys
 
 from pathlib import Path
@@ -565,6 +566,14 @@ def main():
     if not config.DRY_RUN and len(config.BUFFER_CHANNEL_IDS) < config.CLIPS_PER_RUN:
         raise SystemExit(f"BUFFER_CHANNEL_IDS needs {config.CLIPS_PER_RUN} channel ids")
 
+    if config.DIAG:   # one-off: describe the files a failed run left behind
+        for f in sorted(config.WORK_DIR.glob("run*/*")):
+            if f.suffix.lower() in (".mp4", ".png", ".mov", ".wav"):
+                r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                                    "stream=codec_type,width,height,pix_fmt,duration,nb_frames", "-of", "csv=p=0", str(f)],
+                                   capture_output=True, text=True)
+                log.info("diag %s/%s %s %s", f.parent.name, f.name, r.stdout.strip().replace("\n", " | "), r.stderr.strip()[:200])
+        return 0
     # leftovers of earlier runs (failed runs keep their work folder for debugging) fill the volume
     for old in list(config.WORK_DIR.glob("run*")) + [config.WORK_DIR / "index"]:
         shutil.rmtree(old, ignore_errors=True)
