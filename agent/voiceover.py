@@ -142,12 +142,13 @@ def used_combos(con, product):
 # ---------------------------------------------------------- hands footage --
 
 def pick_hands(con, product, need: float, run_reserved: set, allow_broll=False, piece_max=None, repeat=False):
+    """product "*" = footage of any product (try-outs only)."""
     rows = con.execute("""
         SELECT g.id, g.source_id, g.start, g.end, s.path, s.width, s.height, s.kind,
                (SELECT COUNT(*) FROM hand_uses h WHERE h.seg_id=g.id) AS uses
         FROM segments g JOIN sources s ON s.id=g.source_id
-        WHERE s.kind IN ('hand', ?) AND s.missing=0 AND s.product=? AND g.end-g.start >= 1.5""",
-        ("broll" if allow_broll else "hand", product)).fetchall()
+        WHERE s.kind IN ('hand', ?) AND s.missing=0 AND (?='*' OR s.product=?) AND g.end-g.start >= 1.5""",
+        ("broll" if allow_broll else "hand", product, product)).fetchall()
     rows = [dict(r) for r in rows if r["id"] not in run_reserved]
     random.shuffle(rows)
     rows.sort(key=lambda r: (r["kind"] != "hand", r["uses"]))
@@ -236,7 +237,10 @@ def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, 
             return None
         voice, transcript = _voice_track(chosen, fetch, work, name)
     vdur = render.duration_of(voice)
-    hands = pick_hands(con, product, vdur + 0.8, run_reserved, allow_broll)
+    if ai_script and allow_broll:   # try-out: any footage of any product will do, repeats are fine
+        hands = pick_hands(con, "*", vdur + 0.8, set(), True, repeat=True)
+    else:
+        hands = pick_hands(con, product, vdur + 0.8, run_reserved, allow_broll)
     if not hands and ai_script:   # AI-voice clips run longer: allow longer pieces, then any footage of the product
         hands = (pick_hands(con, product, vdur + 0.8, run_reserved, True, piece_max=12.0)
                  or pick_hands(con, product, vdur + 0.8, set(), True, piece_max=12.0, repeat=True))
@@ -256,6 +260,10 @@ def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, 
         pieces.append(p)
     silent = work / f"{name}_hands.mp4"
     render.concat(pieces, silent)
+    sdur = duration_of_video(silent)
+    if sdur < vdur:
+        log.warning("voice-over %s: joined footage only %.1fs for %.1fs of voice", product, sdur, vdur)
+        return None
     main = work / f"{name}_main.mp4"
     dur = vdur + 0.6
     render.ff(["-i", str(silent), "-i", str(voice), "-map", "0:v", "-map", "1:a", "-t", f"{dur:.2f}",
@@ -279,6 +287,15 @@ def build(con, dbx, fetch, product, ci, channel_id, work: Path, expired, brief, 
 
 
 # ------------------------------------------------------------------ ledger --
+
+def duration_of_video(path) -> float:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration",
+                          "-of", "csv=p=0", str(path)], capture_output=True, text=True).stdout.strip()
+    try:
+        return float(out.splitlines()[0])
+    except (ValueError, IndexError):
+        return render.duration_of(path)
+
 
 def commit(con, clip, run_id, channel_id):
     t = now_iso()

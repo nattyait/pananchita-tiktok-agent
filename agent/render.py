@@ -138,7 +138,10 @@ def cut_piece(src: Path, start: float, end: float, src_w: int, src_h: int, out: 
 def concat(parts: list[Path], out: Path):
     lst = out.with_suffix(".txt")
     lst.write_text("".join(f"file '{p.resolve()}'\n" for p in parts))
-    ff(["-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(out)])
+    # re-encode (not stream copy): copied pieces from different sources could end up with broken timestamps,
+    # leaving a video much shorter than its parts
+    ff(["-f", "concat", "-safe", "0", "-i", str(lst), "-an", "-vf", f"fps={FPS},setsar=1,format=yuv420p",
+        *ENC, "-movflags", "+faststart", str(out)])
     lst.unlink(missing_ok=True)
 
 
