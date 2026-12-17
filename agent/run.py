@@ -434,7 +434,14 @@ def make_product(con, dbx, kfiles, product, today, slot, preview=False, redo=Non
             log.info("clip %d: %d text layers, %d header videos, %d zooms, %d sounds",
                      clip["no"], len(layers), len(tiles), len(zooms), len(sounds))
             clip["final"] = work / f"{today}_{product}_{clip['no']}.mp4"
-            render.compose(clip["main"], clip["inserts"], layers, clip["final"], zooms=zooms, sounds=sounds, tiles=tiles)
+            try:
+                render.compose(clip["main"], clip["inserts"], layers, clip["final"], zooms=zooms, sounds=sounds, tiles=tiles)
+            except Exception as e:
+                if not tiles:
+                    raise
+                # header videos have stalled the final render a few times: try again with still header pictures
+                log.warning("clip %d: render failed (%s); retrying without header videos", clip["no"], e)
+                render.compose(clip["main"], clip["inserts"], layers, clip["final"], zooms=zooms, sounds=sounds, tiles=None)
             clip["plan"] = plan
             plan["caption"] = hashtags.apply(plan.get("caption", ""), hashtags.for_product(product, tag_text))
         shutil.rmtree(work / "src", ignore_errors=True)
