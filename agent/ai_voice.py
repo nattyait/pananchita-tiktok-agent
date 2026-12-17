@@ -90,7 +90,7 @@ def speak(text: str, vid: str, out: Path):
             "voice_settings": {"stability": config.TTS_STABILITY, "similarity_boost": config.TTS_SIMILARITY,
                                "style": 0.0, "use_speaker_boost": True}}
     for attempt in range(3):
-        r = requests.post(f"{API}/text-to-speech/{vid}", params={"output_format": "mp3_44100_192"},
+        r = requests.post(f"{API}/text-to-speech/{vid}", params={"output_format": config.TTS_FORMAT},
                           headers=_h(), json=body, timeout=180)
         if r.status_code < 300:
             out.write_bytes(r.content)
