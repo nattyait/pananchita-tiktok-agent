@@ -86,6 +86,21 @@ def _clone(con, fetch, work: Path) -> str:
 
 
 def speak(text: str, vid: str, out: Path):
+    """Text to speech; the same text in the same voice is made only once (kept on the volume)."""
+    import shutil
+    cache = config.DATA_DIR / "tts_cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(f"{vid}|{config.ELEVENLABS_MODEL}|{config.TTS_STABILITY}|{config.TTS_SIMILARITY}|{text}".encode()).hexdigest()
+    hit = cache / f"{key}.mp3"
+    if hit.exists() and hit.stat().st_size > 1000:
+        shutil.copy(hit, out)
+        return out
+    _speak(text, vid, out)
+    shutil.copy(out, hit)
+    return out
+
+
+def _speak(text: str, vid: str, out: Path):
     body = {"text": text, "model_id": config.ELEVENLABS_MODEL,
             "voice_settings": {"stability": config.TTS_STABILITY, "similarity_boost": config.TTS_SIMILARITY,
                                "style": 0.0, "use_speaker_boost": True}}

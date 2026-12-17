@@ -12,7 +12,7 @@ log = logging.getLogger("render")
 
 
 def ff(args):
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
+    subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
 
 
 def auto_wb(src: Path, ranges, samples=8):
@@ -412,7 +412,17 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
     args = ["-filter_complex_threads", "4"] + lim
     cmd = args + ["-filter_complex", ";".join(fc), "-map", "[vout]", *amap, *ENC, "-pix_fmt", "yuv420p",
                   "-movflags", "+faststart", str(out)]
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "info", "-y", *cmd], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "info", "-y", *cmd],
+                           capture_output=True, text=True, timeout=config.COMPOSE_TIMEOUT)
+    except subprocess.TimeoutExpired as e:   # never let one clip hang the whole daily run
+        import logging
+        lg = logging.getLogger("render")
+        err = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+        lg.error("compose timed out after %ss; filter: %s", config.COMPOSE_TIMEOUT, ";".join(fc))
+        for line in err.splitlines()[-40:]:
+            lg.error("ffmpeg| %s", line)
+        raise RuntimeError("ffmpeg compose timed out")
     if r.returncode:
         import logging
         lg = logging.getLogger("render")
