@@ -144,5 +144,6 @@ def create_idea(title: str, text: str, who: str | None = None):
         gql("""mutation($input: CreateIdeaInput!){ createIdea(input:$input){ __typename } }""",
             {"input": {"organizationId": config.BUFFER_ORG_ID,
                        "content": {"title": f"[{who or config.AGENT_NAME}] {title}", "text": f"{text}\n\n— {who or config.AGENT_NAME}"}}})
+        log.info("Buffer idea created: %s", title)
     except Exception as e:  # a warning must never break the run
         log.warning("could not create Buffer idea: %s", e)
