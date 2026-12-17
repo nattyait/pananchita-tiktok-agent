@@ -369,7 +369,12 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
     for k, tl in enumerate(tiles or []):   # looping video inside a header picture slot
         if not tl.get("windows"):
             continue
-        args += ["-stream_loop", "-1", "-t", f"{tl['duration']:.3f}", "-i", str(tl["file"])]
+        # loop the tile video into a file of the full length first: a looping input inside the big graph can stall it
+        looped = Path(str(out)).with_name(f"{Path(str(out)).stem}_tile{k}_loop.mp4")
+        ff(["-stream_loop", "-1", "-i", str(tl["file"]), "-t", f"{tl['duration']:.3f}", "-an",
+            "-vf", "setsar=1,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", "4",
+            str(looped)])
+        args += ["-i", str(looped)]
         args += ["-loop", "1", "-t", f"{tl['duration']:.3f}", "-i", str(tl["mask"])]
         tw, th = _even_size(tl["mask"])
         fc.append(f"[{n + 1}:v]scale={tw}:{th},format=gray[tm{k}]")
@@ -409,7 +414,7 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
         if a == "-i":
             lim += ["-threads", "2"]
         lim.append(a)
-    args = ["-filter_complex_threads", "4"] + lim
+    args = lim
     cmd = args + ["-filter_complex", ";".join(fc), "-map", "[vout]", *amap, *ENC, "-pix_fmt", "yuv420p",
                   "-movflags", "+faststart", str(out)]
     try:
