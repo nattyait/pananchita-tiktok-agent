@@ -385,7 +385,7 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
                   f"setpts=PTS-STARTPTS+{tx['at']:.3f}/TB[t{k}]")
         fc.append(f"{cur}[t{k}]overlay=eof_action=pass:enable='between(t,{tx['at']:.3f},{tx['end']:.3f})'[v{vi}]")
         cur, n, vi = f"[v{vi}]", n + 1, vi + 1
-    fc.append(f"{cur}format=yuv420p[vout]")
+    fc.append(f"{cur}scale={W}:{H},setsar=1,format=yuv420p[vout]")
 
     sounds = [s_ for s_ in (sounds or []) if s_.get("file")]
     if sounds:
@@ -401,4 +401,13 @@ def compose(main: Path, inserts: list[dict], texts: list[dict], out: Path, zooms
         amap = ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"]
     else:
         amap = ["-map", "0:a?", "-c:a", "copy"]
-    ff(args + ["-filter_complex", ";".join(fc), "-map", "[vout]", *amap, *ENC, "-movflags", "+faststart", str(out)])
+    cmd = args + ["-filter_complex", ";".join(fc), "-map", "[vout]", *amap, *ENC, "-pix_fmt", "yuv420p",
+                  "-movflags", "+faststart", str(out)]
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "info", "-y", *cmd], capture_output=True, text=True)
+    if r.returncode:
+        import logging
+        lg = logging.getLogger("render")
+        lg.error("compose failed; filter: %s", ";".join(fc))
+        for line in r.stderr.splitlines()[-60:]:
+            lg.error("ffmpeg| %s", line)
+        raise subprocess.CalledProcessError(r.returncode, "ffmpeg compose")
